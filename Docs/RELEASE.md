@@ -75,30 +75,20 @@ Follow the [four-stage setup](FOUR_STAGE_DELIVERY.md) to validate secrets and
 prepare missing app profiles separately. **3. Prepare App Profiles** in `check`
 mode verifies existing signing credentials without uploading.
 
-For early device testing and feedback before full OCR/device/performance
-acceptance, run **4. Build and TestFlight** with `release_gates_confirmed`
-unchecked and approve the protected Environment. Release notes are optional;
+For device testing and feedback, run **4. Build and TestFlight** from `main`
+or `dev` and approve the protected Environment. Release notes are optional;
 without them the delivered commit subject and short SHA are used. The notes
-automatically identify the build as experimental, the outstanding acceptance and
-its restriction to QA rather than therapy decisions. This does not complete the
-product acceptance. No clinical calculation or incomplete-data safeguard changes.
+automatically identify the build as experimental and restricted to QA rather
+than therapy decisions. Delivering a build does not complete product
+acceptance; the gates in [ACCEPTANCE_STATUS.md](ACCEPTANCE_STATUS.md) are
+recorded separately. If an upload fails after App Store Connect accepted the
+binary, run the workflow again; it uploads a new build with the next number.
+Delivery always disables external review and creates German test notes.
 
-If App Store Connect accepted the binary but processing, notes or internal group
-assignment fail afterwards, the same run waits for the build to become valid and
-completes the internal distribution itself, retrying transient failures. No
-separate recovery run or hand-entered build number is needed. If that still
-fails, run the workflow again; it uploads a new build with the next number.
-Delivery always disables external review and creates German test notes, even
-when the first build has no localizations.
+The workflow:
 
-The same experimental QA variant can be dispatched from the `dev` branch to test
-changes before they reach `main`. `dev` never delivers a release-gated build.
-
-After all release gates pass, check `release_gates_confirmed` on `main`, enter
-concise release notes and approve the Environment again. Both variants:
-
-1. verifies the exact Xcode build;
-2. verifies successful package, app, integration and UI CI on the exact delivered commit;
+1. verifies successful package, app, integration and UI CI on the exact delivered commit;
+2. verifies the exact Xcode build;
 3. reads Match with `readonly: true`;
 4. selects the next build number from App Store Connect;
 5. archives and uploads to `InsulinOCR Internal`.

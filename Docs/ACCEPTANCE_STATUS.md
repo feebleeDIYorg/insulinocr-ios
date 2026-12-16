@@ -27,7 +27,7 @@ version only, never by attaching health data.
 - **Computation model policy:** `openaps-exponential+loopkit-cob/1.3.0`
 - **Last reviewed:** 2026-11-15
 - **Overall:** experimental internal QA only. Full release acceptance is **not**
-  reached; `release_gates_confirmed` must not be set.
+  reached.
 
 ## Gates
 
@@ -106,5 +106,5 @@ version only, never by attaching health data.
 - Set **Updated** to the date the evidence was produced and refresh the snapshot.
 - A synthetic or Simulator result never upgrades a real-data/device gate to ✅.
 - Deferring a gate requires an explicit note; a deferral never waives another gate.
-- Set `release_gates_confirmed` for an `upload` run only when every applicable
-  row is ✅ (or explicitly out of scope).
+- Claim release acceptance only when every applicable row is ✅ (or explicitly
+  out of scope); TestFlight builds stay experimental QA builds until then.

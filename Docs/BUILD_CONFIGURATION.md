@@ -48,17 +48,17 @@ Fork pull requests receive no signing credentials. Do not use pull_request_targe
 Workflow inputs and release notes are not confidential storage; use generic
 release descriptions and keep patient-specific TestFlight feedback private.
 
-The manual workflow has no mode selection. By default it delivers an
-experimental internal QA build; release notes are optional and default to the
-main commit subject. Check `release_gates_confirmed` only after all release
-gates pass. A read-only signing check without upload is **3. Prepare App
+The manual workflow has no mode selection and delivers an experimental
+internal QA build; release notes are optional and default to the delivered
+commit subject. A read-only signing check without upload is **3. Prepare App
 Profiles** in its default `check` mode.
 
 Only the final approved signing step receives credentials. Private identifier
-values and derived authentication are masked before use. Detailed signing
-output is stored in a temporary directory and removed rather than published.
+values and derived authentication are masked before any build output, and
+Fastlane runs with its normal public log in this step; secrets are masked by
+GitHub. Actions 1–3 keep their private signing log.
 No signed packages, signing logs or profiles are uploaded as Actions artifacts.
-Public errors contain only allowlisted stage/code tokens, such as
+In actions 1–3, public errors contain only allowlisted stage/code tokens, such as
 `stage=match code=match_decryption_failed`. Underlying messages, repository URLs,
 identifiers and credentials never become diagnostic fields. An unclassified
 Match failure remains `match_failed` and requires private investigation; do not

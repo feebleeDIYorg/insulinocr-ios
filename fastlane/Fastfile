@@ -27,12 +27,6 @@ def prepare_signing
   prepare_delivery_configuration
   InsulinOCRDeliveryStatus.around("project_generation") { generate_project }
 end
-def require_internal_delivery_authorization
-  event = JSON.parse(File.read(ENV.fetch("GITHUB_EVENT_PATH")))
-  UI.user_error!("Verified branch CI and an explicitly selected internal delivery are required") unless
-    InsulinOCRSetupPolicy.delivery_authorized?(ENV, event)
-end
-
 def app_store_connect_key
   options = begin
     InsulinOCRCredentials.apple_api_key_options(ENV)
@@ -66,10 +60,6 @@ def read_only_signing_preflight
   key
 end
 
-DISTRIBUTION_POLL_ATTEMPTS = 40
-DISTRIBUTION_POLL_SECONDS = 30
-DISTRIBUTION_ATTEMPTS = 3
-
 def release_notes_for_delivery(options)
   subject = begin
     sh("git", "-C", PROJECT_ROOT, "log", "-1", "--format=%s", log: false).to_s
@@ -77,54 +67,6 @@ def release_notes_for_delivery(options)
     ""
   end
   InsulinOCRSetupPolicy.notes_or_default(options[:release_notes] || ENV["RELEASE_NOTES"], subject, ENV["GITHUB_SHA"])
-end
-
-def find_uploaded_build(app, version, build_number)
-  builds = Spaceship::ConnectAPI::Build.all(app_id: app.id, version: version,
-    build_number: build_number.to_s, platform: "IOS")
-  builds.length == 1 ? builds[0] : nil
-end
-
-def binary_accepted?(version, build_number)
-  app = Spaceship::ConnectAPI::App.find(configured_app_identifier)
-  !app.nil? && !find_uploaded_build(app, version, build_number).nil?
-rescue StandardError
-  false
-end
-
-# Finish internal distribution of a binary App Store Connect already accepted.
-# Used when the upload succeeded but processing, notes or group assignment failed,
-# so that no manual recovery run with a hand-entered build number is needed.
-def distribute_accepted_build(key, version, build_number, mode, notes)
-  app = Spaceship::ConnectAPI::App.find(configured_app_identifier)
-  UI.user_error!("Configured TestFlight app is missing") unless app
-  groups = app.get_beta_groups.select { |group| group.name == "InsulinOCR Internal" && group.is_internal_group == true }
-  UI.user_error!("One internal TestFlight group is required") unless groups.length == 1
-  build = nil
-  DISTRIBUTION_POLL_ATTEMPTS.times do
-    candidate = find_uploaded_build(app, version, build_number)
-    if candidate&.processing_state == "VALID"
-      build = candidate
-      break
-    end
-    break if candidate && candidate.processing_state != "PROCESSING"
-    sleep(DISTRIBUTION_POLL_SECONDS)
-  end
-  UI.user_error!("One valid existing build of the current version is required") unless build
-  attempt = 0
-  begin
-    attempt += 1
-    assigned = groups[0].fetch_builds.any? { |existing| existing.id == build.id }
-    upload_to_testflight(api_key: key, app_identifier: configured_app_identifier,
-      distribute_only: true, app_version: version, skip_submission: assigned,
-      build_number: build_number.to_s,
-      **InsulinOCRSetupPolicy.internal_distribution_options(mode, notes).merge(groups: [groups[0].id]),
-      skip_waiting_for_build_processing: false)
-  rescue StandardError
-    raise if attempt >= DISTRIBUTION_ATTEMPTS
-    sleep(DISTRIBUTION_POLL_SECONDS)
-    retry
-  end
 end
 
 platform :ios do
@@ -232,10 +174,10 @@ platform :ios do
     end
   end
 
-  desc "Build and upload an internal TestFlight build"
+  desc "Build and upload an experimental internal QA build to TestFlight"
   lane :beta do |options|
-    require_internal_delivery_authorization if ENV["CI"] == "true"
-    test unless options[:tests_completed] == true && ENV["CI"] == "true"
+    # In CI, action 4 has already required successful CI for this exact commit.
+    test unless ENV["CI"] == "true"
     prepare_signing
     key = read_only_signing_preflight
 
@@ -247,21 +189,14 @@ platform :ios do
         targets: [target], build_configurations: ["Release"])
     end
 
-    next_build_number = InsulinOCRDeliveryStatus.around("app_store_build_number") do
-      latest_testflight_build_number(
+    next_build_number = latest_testflight_build_number(
       api_key: key,
       app_identifier: configured_app_identifier,
       initial_build_number: 0
-      ) + 1
-    end
+    ) + 1
+    increment_build_number(build_number: next_build_number, xcodeproj: PROJECT)
 
-    increment_build_number(
-      build_number: next_build_number,
-      xcodeproj: PROJECT
-    )
-
-    InsulinOCRDeliveryStatus.around("archive") do
-      build_app(
+    build_app(
       project: PROJECT,
       scheme: SCHEME,
       clean: true,
@@ -275,27 +210,15 @@ platform :ios do
         teamID: ENV.fetch("APPLE_TEAM_ID"),
         provisioningProfiles: profiles
       }
-      )
-    end
+    )
 
-    mode = ENV["INSULINOCR_DELIVERY_MODE"]
-    notes = release_notes_for_delivery(options)
-    version = get_version_number(xcodeproj: PROJECT, target: "InsulinOCR")
-    begin
-      InsulinOCRDeliveryStatus.around("upload") do
-        upload_to_testflight(
-        api_key: key,
-        app_identifier: configured_app_identifier,
-        **InsulinOCRSetupPolicy.internal_distribution_options(mode, notes),
-        skip_waiting_for_build_processing: false
-        )
-      end
-    rescue StandardError
-      raise unless binary_accepted?(version, next_build_number)
-      UI.important("Binary accepted by App Store Connect; completing internal distribution in this run")
-      InsulinOCRDeliveryStatus.around("distribution") do
-        distribute_accepted_build(key, version, next_build_number, mode, notes)
-      end
-    end
+    # Internal group only: no external beta review or notifications, German
+    # notes prefixed with the experimental QA notice.
+    upload_to_testflight(
+      api_key: key,
+      app_identifier: configured_app_identifier,
+      **InsulinOCRSetupPolicy.internal_distribution_options("qa_upload", release_notes_for_delivery(options)),
+      skip_waiting_for_build_processing: false
+    )
   end
 end
