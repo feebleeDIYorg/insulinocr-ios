@@ -143,6 +143,19 @@ assumption taken from the owner and the screenshots seen so far, not from
 CamAPS documentation; a coloured stem, as in the synthetic fixtures, keeps
 precedence over the row.
 
+Native analysis 1.17.0 detects the capture marker inside a yellow-tinted
+period of the history. CamAPS can tint part of the chart yellow; a marker there
+has light yellow on its left and the tint shows through the grey future panel
+on its right. The detector required neutral colours on both sides, missed the
+marker, and time-anchor alignment could then snap a nearby hour label onto the
+marker instead of its gridline (a screenshot at 23:59 failed with a 1.24 minute
+residual). Both sides now accept the neutral-or-yellow colours already used for
+the future panel; the rule itself stays neutral, and a gridline inside the
+yellow period is still rejected because its right side is light yellow, not
+panel (`testMarkerOnYellowHistoryIsDetectedAndKeepsTimeAnchorOnGridline`,
+`testGridlineInsideYellowHistoryIsNotCaptureMarker`). The colours come from one
+private screenshot and are not validated on a corpus.
+
 Known landscape layouts from 1 to 48 hours are supported. Unknown layouts are
 rejected as `unsupportedLayout`. A fully visible event stem with an uncertain
 amount becomes `amountUnknown` and blocks the relevant IOB or COB component.

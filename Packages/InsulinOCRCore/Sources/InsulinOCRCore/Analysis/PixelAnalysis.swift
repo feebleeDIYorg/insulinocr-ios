@@ -344,11 +344,22 @@ enum OCRLayoutDetector {
 
     /// A solid neutral rule with historical white basal background on its left
     /// and the shaded future panel on its right. Gridlines lack this transition.
+    ///
+    /// CamAPS can tint part of the history yellow. A marker inside that period
+    /// has yellow on its left, and the tint shows through the future panel on
+    /// its right. Both sides therefore accept the neutral-or-yellow colours of
+    /// `futurePanelBoundary`; the rule itself stays neutral. A gridline inside
+    /// the yellow period has light yellow on its right, not the darker panel,
+    /// and is still rejected.
     static func captureMarker(image: OCRPixelImage, frame: OCRNormalizedRect) throws -> OCRNormalizedRect? {
         let b = image.pixelRect(for: frame)
         guard b.width > 12, b.height > 20 else { return nil }
         func neutral(_ c: OCRPixelColor) -> Bool {
             abs(Int(c.red) - Int(c.green)) <= 8 && abs(Int(c.red) - Int(c.blue)) <= 8
+        }
+        func neutralOrYellow(_ c: OCRPixelColor) -> Bool {
+            let r = Int(c.red), g = Int(c.green), blue = Int(c.blue)
+            return abs(r - g) <= 8 && blue <= r + 8 && r - blue <= 60
         }
         func fraction(_ x: Int, lower: Bool, matches: (OCRPixelColor) -> Bool) -> Double {
             let start = lower ? b.y + b.height * 2 / 3 : b.y + 3
@@ -365,8 +376,8 @@ enum OCRLayoutDetector {
             let start = x
             while x < b.maxX - 3 && fraction(x, lower: false, matches: isRule) >= 0.85 { x += 1 }
             guard (2...max(6, image.width / 150)).contains(x - start), start >= b.x + 3,
-                  fraction(start - 2, lower: true, matches: { neutral($0) && $0.red >= 235 }) >= 0.8,
-                  fraction(x + 1, lower: true, matches: { neutral($0) && (190...225).contains(Int($0.red)) }) >= 0.8
+                  fraction(start - 2, lower: true, matches: { neutralOrYellow($0) && $0.red >= 235 }) >= 0.8,
+                  fraction(x + 1, lower: true, matches: { neutralOrYellow($0) && (190...225).contains(Int($0.red)) }) >= 0.8
             else { continue }
             candidates.append(image.normalizedRect(for: .init(x: start, y: b.y, width: x - start, height: b.height)))
         }

@@ -4,16 +4,28 @@ import XCTest
 final class CaptureMarkerTests: XCTestCase {
     private let frame = OCRNormalizedRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
 
-    private func image(marker: Int = 600, gap: Bool = false, futurePanel: Bool = true, stacked: Bool = false) -> OCRPixelImage {
+    private func image(marker: Int = 600, gap: Bool = false, futurePanel: Bool = true, stacked: Bool = false,
+                       yellowHistory: Bool = false) -> OCRPixelImage {
         let width = 1000, height = 500
         var bytes = [UInt8](repeating: 255, count: width * height * 4)
         func paint(_ x: Int, _ y: Int, _ color: (UInt8, UInt8, UInt8)) {
             let i = (y * width + x) * 4
             bytes[i] = color.0; bytes[i+1] = color.1; bytes[i+2] = color.2
         }
+        // Colours measured on a CamAPS screenshot with a yellow-tinted history:
+        // light yellow before the marker, the tint through the future panel,
+        // a dark marker and lighter gridlines.
+        let panel: (UInt8, UInt8, UInt8) = yellowHistory ? (214,211,194) : (216,216,217)
+        let rule: (UInt8, UInt8, UInt8) = yellowHistory ? (142,142,147) : (150,150,155)
         for y in 50..<450 {
-            if futurePanel { for x in (marker+6)..<900 { paint(x,y,(216,216,217)) } }
-            for x in marker..<(marker+6) { paint(x,y,(150,150,155)) }
+            if yellowHistory {
+                for x in 100..<marker { paint(x,y,(254,248,220)) }
+                // A past gridline inside the yellow period is no capture marker.
+                for x in 400..<402 { paint(x,y,(150,150,155)) }
+            }
+            if futurePanel { for x in (marker+6)..<900 { paint(x,y,panel) } }
+            if yellowHistory { for x in (marker+12)..<(marker+14) { paint(x,y,(180,180,182)) } }
+            for x in marker..<(marker+6) { paint(x,y,rule) }
         }
         for x in 100..<marker where !(gap && x >= marker-15) {
             for y in 390..<400 { paint(x,y,(10,80,220)) }
@@ -64,6 +76,25 @@ final class CaptureMarkerTests: XCTestCase {
             captureMarkerEndDate: capture)
         XCTAssertLessThan(try XCTUnwrap(missing.steps.last?.endDate), capture)
         XCTAssertLessThan(missing.pathCoverage, 0.99)
+    }
+
+    /// A screenshot taken at 23:59 inside a yellow-tinted period: the marker
+    /// sits next to the midnight gridline. Undetected, it was taken as that
+    /// gridline and the time axis failed with a residual above one minute.
+    func testMarkerOnYellowHistoryIsDetectedAndKeepsTimeAnchorOnGridline() throws {
+        let pixels = image(yellowHistory: true)
+        let marker = try XCTUnwrap(OCRLayoutDetector.captureMarker(image: pixels, frame: frame))
+        XCTAssertEqual(marker.minX, 0.6, accuracy: 1e-9)
+        XCTAssertEqual(marker.maxX, 0.606, accuracy: 1e-9)
+        let anchor = OCRTimeAnchor(x: 0.612, minuteOfDay: 0, observationID: UUID())
+        let aligned = OCRLayoutDetector.alignTimeAnchors([anchor], image: pixels, frame: frame,
+            captureMarker: marker)
+        XCTAssertEqual(try XCTUnwrap(aligned.first).x, 0.6125, accuracy: 1e-9)
+    }
+
+    func testGridlineInsideYellowHistoryIsNotCaptureMarker() throws {
+        XCTAssertNil(try OCRLayoutDetector.captureMarker(image: image(futurePanel: false, yellowHistory: true),
+            frame: frame))
     }
 
     func testGridlineWithoutFutureShadeIsNotCaptureMarker() throws {
