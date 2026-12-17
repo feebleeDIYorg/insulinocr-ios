@@ -14,6 +14,25 @@ final class AnalysisPipelineTests: XCTestCase {
         }
         let time = OCRAxisCalibration(kind: .time, source: .multipleOCRAnchors,
             slope: 60, intercept: 0, maximumResidual: 0, anchors: [])
+        // One pixel is 0.1 U/h here: a plateau one pixel above zero is zero,
+        // two pixels above is a rate.
+        for (rows, expected) in [(80...87, 0.0), (80...86, 0.2)] {
+            var raised = [UInt8](repeating: 255, count: width * height * 4)
+            for x in 0..<width {
+                for y in rows {
+                    let index = (y * width + x) * 4
+                    raised[index] = 10; raised[index + 1] = 80; raised[index + 2] = 220
+                }
+            }
+            let result = OCRBasalPathExtractor.extract(
+                image: .init(width: width, height: height, rgba: raised),
+                plotFrame: .init(x: 0, y: 0, width: 1, height: 1), excludedRects: [],
+                timeline: .init(calibration: time, referenceX: 1,
+                    referenceDate: Date(timeIntervalSince1970: 10_000)),
+                rateCalibration: OCRAxisCalibration(kind: .basalRate, source: .numericAxisAnchors,
+                    slope: -10, intercept: 8.8, maximumResidual: 0, anchors: []))
+            XCTAssertEqual(try XCTUnwrap(result.steps.first?.rateUnitsPerHour), expected, accuracy: 1e-9)
+        }
         for offset in [5e-15, 0.01] {
             let calibration = OCRAxisCalibration(kind: .basalRate, source: .numericAxisAnchors,
                 slope: -10, intercept: 8.8 - offset, maximumResidual: 0, anchors: [])
@@ -94,6 +113,73 @@ final class AnalysisPipelineTests: XCTestCase {
         XCTAssertEqual(result.samples.count, 42)
         XCTAssertEqual(result.samples.filter { (0.48...0.53).contains($0.boundingBox.midX) }.count, 2)
         XCTAssertTrue(result.samples.allSatisfy { abs(($0.mmolPerLiter ?? 0) - 10) < 1e-9 })
+    }
+
+    func testOverlappingOpenMarkersOnARisingTraceAreObservedInWindowMode() {
+        // Five-minute spacing below the filled-marker diameter forces window
+        // mode. Readings 10-19 are open rings that overlap each other and the
+        // filled trace while it rises; the last ring is cut by the right edge.
+        let width = 600, height = 1_200
+        var pixels = [UInt8](repeating: 255, count: width * height * 4)
+        let spacing = 12, radius = 11
+        let count = width / spacing
+        for index in 0..<count {
+            let centerX = 6 + index * spacing
+            let centerY = 700 - index * 6
+            let open = (10...19).contains(index) || index == count - 1
+            for y in (centerY - radius)...(centerY + radius) {
+                for x in (centerX - radius)...(centerX + radius) where (0..<width).contains(x) {
+                    let squared = (x - centerX) * (x - centerX) + (y - centerY) * (y - centerY)
+                    guard squared <= radius * radius, !open || squared >= (radius - 3) * (radius - 3) else { continue }
+                    for channel in 0..<3 { pixels[(y * width + x) * 4 + channel] = 0 }
+                }
+            }
+        }
+        // Open rings drawn after the filled trace keep their white interior.
+        for index in 0..<count where (10...19).contains(index) || index == count - 1 {
+            let centerX = 6 + index * spacing, centerY = 700 - index * 6
+            for y in (centerY - radius + 4)...(centerY + radius - 4) {
+                for x in (centerX - radius + 4)...(centerX + radius - 4) where (0..<width).contains(x) {
+                    let squared = (x - centerX) * (x - centerX) + (y - centerY) * (y - centerY)
+                    if squared < (radius - 3) * (radius - 3) {
+                        for channel in 0..<3 { pixels[(y * width + x) * 4 + channel] = 255 }
+                    }
+                }
+            }
+        }
+        let minutes = Double(count * 5)
+        let time = OCRAxisCalibration(kind: .time, source: .multipleOCRAnchors,
+            slope: minutes, intercept: 0, maximumResidual: 0, anchors: [])
+        let glucose = OCRAxisCalibration(kind: .glucose, source: .numericAxisAnchors,
+            slope: -20, intercept: 20, maximumResidual: 0, anchors: [])
+        let result = OCRGlucoseExtractor.extract(
+            image: .init(width: width, height: height, rgba: pixels),
+            plotFrame: .init(x: 0, y: 0, width: 1, height: 1), excludedRects: [],
+            timeline: .init(calibration: time, referenceX: 1, referenceDate: Date(timeIntervalSince1970: 100_000)),
+            glucoseCalibration: glucose, visibleMinutes: minutes)
+        XCTAssertEqual(result.mode, "local-window-centers")
+        XCTAssertEqual(result.samples.count, count)
+        for (index, sample) in result.samples.enumerated() {
+            let expected = 20 - 20 * Double(700 - index * 6) / Double(height)
+            XCTAssertEqual(sample.mmolPerLiter ?? 0, expected, accuracy: 0.12, "reading \(index)")
+        }
+    }
+
+    func testOnlyThinEnclosedBackgroundIsFilled() {
+        var mask = OCRBinaryMask(width: 60, height: 60)
+        // A ring with a 6-pixel interior and a box with a 30-pixel interior.
+        for x in 2...10 { mask[x, 2] = true; mask[x, 10] = true }
+        for y in 2...10 { mask[2, y] = true; mask[10, y] = true }
+        for x in 20...55 { mask[x, 15] = true; mask[x, 50] = true }
+        for y in 15...50 { mask[20, y] = true; mask[55, y] = true }
+        // An arc open to the right edge, closed above and below.
+        for x in 50..<60 { mask[x, 3] = true; mask[x, 9] = true }
+        for y in 3...9 { mask[50, y] = true }
+        let filled = mask.fillingEnclosedHoles(maximumThickness: 12)
+        XCTAssertTrue(filled[6, 6])
+        XCTAssertTrue(filled[57, 6])
+        XCTAssertFalse(filled[37, 32])
+        XCTAssertFalse(filled[15, 30])
     }
 
     func testHollowGlucoseMarkerUsesFullCircleCentre() {
@@ -217,6 +303,49 @@ final class AnalysisPipelineTests: XCTestCase {
         XCTAssertEqual(OCREventStemDetector.detect(image: image(outline: false), plotFrame: frame).count, 3)
     }
 
+    func testBolusStemBehindAnEarlierFrontPillIsNotASecondLowerEvent() {
+        let width = 1_000, height = 500
+        var bytes = [UInt8](repeating: 255, count: width * height * 4)
+        func set(_ x: Int, _ y: Int, _ rgb: (UInt8, UInt8, UInt8)) {
+            let i = (y * width + x) * 4
+            bytes[i] = rgb.0; bytes[i + 1] = rgb.1; bytes[i + 2] = rgb.2
+        }
+        func pill(left: Int, right: Int) {
+            let top = 60.0, bottom = 85.0, radius = (bottom - top) / 2, centreY = (top + bottom) / 2
+            for y in 58..<87 {
+                for x in (left - 2)...(right + 2) {
+                    let px = Double(x) + 0.5, py = Double(y) + 0.5
+                    let nearestX = min(max(px, Double(left) + radius), Double(right + 1) - radius)
+                    let distance = ((px - nearestX) * (px - nearestX)
+                        + (py - centreY) * (py - centreY)).squareRoot() - radius
+                    if distance <= 0 { let v: UInt8 = distance >= -2 ? 199 : 255; set(x, y, (v, v, v)) }
+                }
+            }
+        }
+        func lowerStem(_ x: Int) { for y in 85..<130 { for dx in 0..<3 { set(x + dx, y, (0, 0, 0)) } } }
+        func bolus(_ x: Int) {
+            for y in 85..<130 { for dx in 0..<3 { set(x + dx, y, (0, 0, 0)) } }
+            for y in 45..<58 { for dx in 0..<3 { set(x + dx, y, (0, 0, 0)) } }
+            for y in 36..<41 { for dx in -10..<10 { set(x + 1 + dx, y, (25, 143, 255)) } }
+        }
+        // As in a reference screenshot, painted in time order: carbohydrates
+        // at 400, a bolus at 408, carbohydrates at 440 in front of the first
+        // pill, then a bolus at 448 whose stem runs down behind that front pill.
+        pill(left: 360, right: 440); lowerStem(399)
+        bolus(407)
+        pill(left: 400, right: 480); lowerStem(439)
+        bolus(447)
+        let frame = OCRNormalizedRect(x: 0.1, y: 0.2, width: 0.8, height: 0.65)
+        let stems = OCREventStemDetector.detect(
+            image: .init(width: width, height: height, rgba: bytes), plotFrame: frame)
+        let lower = stems.filter { $0.kind == .carbohydrates }.map { Int(($0.stemRect.midX * 1_000).rounded()) }
+        let upper = stems.filter { $0.kind == .bolus }.map { Int(($0.stemRect.midX * 1_000).rounded()) }
+        XCTAssertEqual(upper, [409, 449])
+        // 449 is dropped: a carbohydrate pill of that later bolus would cover
+        // the front pill. 409 stays: a pill of its own could lie beneath.
+        XCTAssertEqual(lower, [401, 409, 441])
+    }
+
     func testNeutralStemKindFollowsItsLabelRow() {
         let width = 1_000, height = 500
         var bytes = [UInt8](repeating: 255, count: width * height * 4)
@@ -274,6 +403,44 @@ final class AnalysisPipelineTests: XCTestCase {
             above: stem, image: image(rightEnd: true, paperBeyond: false)))
     }
 
+    func testPillCutAtThePlotsLeftBorderIsNeverMeasured() throws {
+        let width = 1_000, height = 500
+        var bytes = [UInt8](repeating: 255, count: width * height * 4)
+        func set(_ x: Int, _ y: Int, _ value: UInt8) {
+            for channel in 0..<3 { bytes[(y * width + x) * 4 + channel] = value }
+        }
+        func pill(left: Int, right: Int, visibleFrom: Int = 0) {
+            let top = 60.0, bottom = 85.0, radius = (bottom - top) / 2, centreY = (top + bottom) / 2
+            for y in 58..<87 {
+                for x in max(visibleFrom, left - 2)...(right + 2) {
+                    let px = Double(x) + 0.5, py = Double(y) + 0.5
+                    let nearestX = min(max(px, Double(left) + radius), Double(right + 1) - radius)
+                    let distance = ((px - nearestX) * (px - nearestX)
+                        + (py - centreY) * (py - centreY)).squareRoot() - radius
+                    if distance <= 0 { set(x, y, distance >= -2 ? 199 : 255) }
+                }
+            }
+        }
+        func stem(_ xs: Range<Int>) {
+            for y in 85..<130 { for x in xs { set(x, y, 0) } }
+        }
+        // CamAPS scrolls the chart under a fixed axis: the pill of an event
+        // just after the left border loses its left end, and with it the
+        // leading digit of its label. A pill well inside stays closed.
+        pill(left: 70, right: 150, visibleFrom: 100); stem(109..<112)
+        pill(left: 600, right: 680); stem(639..<642)
+        let image = OCRPixelImage(width: width, height: height, rgba: bytes)
+        let frame = OCRNormalizedRect(x: 0.1, y: 0.2, width: 0.8, height: 0.65)
+        let stems = OCREventStemDetector.detect(image: image, plotFrame: frame)
+        XCTAssertEqual(stems.count, 2)
+        XCTAssertTrue(OCREventStemDetector.pillMayBeCut(stems[0], plotMinX: frame.minX, dataRightEdgeX: 0.85))
+        XCTAssertNil(OCREventStemDetector.closedPillPixelRect(above: stems[0], image: image))
+        XCTAssertFalse(OCREventStemDetector.pillMayBeCut(stems[1], plotMinX: frame.minX, dataRightEdgeX: 0.85))
+        XCTAssertNotNil(OCREventStemDetector.closedPillPixelRect(above: stems[1], image: image))
+        // The capture boundary cuts on the right in the same way.
+        XCTAssertTrue(OCREventStemDetector.pillMayBeCut(stems[1], plotMinX: frame.minX, dataRightEdgeX: 0.66))
+    }
+
     func testFrontPillOfAnOverlappingPairIsMeasuredAndTheHiddenOneIsNot() throws {
         let width = 1_000, height = 500
         var bytes = [UInt8](repeating: 255, count: width * height * 4)
@@ -315,6 +482,17 @@ final class AnalysisPipelineTests: XCTestCase {
         let label = OCREventStemDetector.labelRegion(of: front)
         XCTAssertGreaterThan(label.x, front.x + 3)
         XCTAssertLessThan(label.maxX, front.maxX - 3)
+        // Readings may overshoot that crop but must stay clear of the arcs.
+        let evidence = OCREventStemDetector.labelEvidenceRegion(of: front)
+        XCTAssertLessThan(evidence.x, label.x)
+        XCTAssertGreaterThan(evidence.maxX, label.maxX)
+        XCTAssertGreaterThanOrEqual(evidence.x, front.x + front.height / 10)
+        XCTAssertLessThanOrEqual(evidence.maxX, front.maxX - front.height / 10)
+        // The reference case: a 51-pixel front pill at 1849, whose "2.4 IE"
+        // reading was boxed from 1858 while the label crop started at 1859.
+        let reference = OCRPixelRect(x: 1_849, y: 97, width: 125, height: 51)
+        XCTAssertEqual(OCREventStemDetector.labelRegion(of: reference).x, 1_859)
+        XCTAssertEqual(OCREventStemDetector.labelEvidenceRegion(of: reference).x, 1_855)
         XCTAssertTrue(OCREventStemDetector.hasCompetingNeighbour(stems[1], among: stems))
     }
 

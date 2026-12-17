@@ -166,6 +166,47 @@ allow red to lead green by up to 14, and the test fixture uses the sRGB values
 the device sees, including the band. Fixtures for colour thresholds should be
 taken from the converted analysis buffer, not from the file's raw pixels.
 
+Native analysis 1.19.0 addresses one private reference screenshot (16 Dec
+2026, 11.6 visible hours) with five independent fixes:
+
+- **Open glucose circles.** CamAPS draws some readings as open circles. In
+  window mode a reading is a vertical dark cross-section of at least a marker
+  diameter, which a three-pixel ring never has; 17 of 139 readings, including the
+  highest values, were missing. The window mask now fills background that
+  reaches neither the top nor the bottom of the plot and is thinner than a
+  marker in every column, which covers overlapping rings (one shared thin
+  interior) and a ring cut by the capture boundary
+  (`testOverlappingOpenMarkersOnARisingTraceAreObservedInWindowMode`,
+  `testOnlyThinEnclosedBackgroundIsFilled`). Which readings CamAPS draws open
+  is not documented; the circles in that screenshot lie above 10 mmol/l.
+- **Labels cut at the left border.** CamAPS cuts the pill of an event just
+  after the left border of the scrolled chart. A pill showing "5 g" was read
+  as a confirmed 15 g from the sliver of its hidden first digit. A pill
+  estimated to cross either edge is now read only when its outline is
+  measured closed (`testPillCutAtThePlotsLeftBorderIsNeverMeasured`).
+- **Readings boxed past the label crop.** Vision boxes text a pixel or two
+  wider than its ink, so a second pass over a front pill was rejected for
+  touching the crop although the label starts a third of the pill height
+  inside. Readings are now checked against the pill minus its arc zones, a
+  tenth of the height at each end, which is as far as a neighbour's glyphs
+  reach into the rectangle.
+- **Bolus stems behind an earlier front pill.** CamAPS paints later events
+  over earlier ones. When an earlier neighbour's carbohydrate pill is measured
+  in front and covers a bolus stem's column, a carbohydrate pill of that later
+  bolus would have hidden its arc, so the stem's lower part is not a second
+  event (`testBolusStemBehindAnEarlierFrontPillIsNotASecondLowerEvent`). A
+  front pill of a later neighbour proves nothing and the stem stays for review.
+- **Basal zero.** A suspended plateau ends one pixel above the fitted zero
+  where it meets the frame and read as 0.008 U/h. A rate within one pixel of
+  zero is below the chart's resolution and is now zero.
+
+Labels that stay unknown because they are cut or covered show the visible
+rest of their text in the correction card as reading help only
+(`PartialReadingHint`); it is never used as an amount. The pixel rules were
+checked on the decoded file pixels of that one screenshot, not on the
+device's sRGB buffer or a corpus; the Vision-dependent parts were not run
+outside the iOS build.
+
 Known landscape layouts from 1 to 48 hours are supported. Unknown layouts are
 rejected as `unsupportedLayout`. A fully visible event stem with an uncertain
 amount becomes `amountUnknown` and blocks the relevant IOB or COB component.

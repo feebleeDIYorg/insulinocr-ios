@@ -13,7 +13,7 @@ public struct NativeAnalysisConfiguration: Sendable, Equatable {
     public let maximumTimeResidualMinutes: Double
 
     public init(
-        algorithmVersion: String = "native-1.18.0",
+        algorithmVersion: String = "native-1.19.0",
         minimumBasalCoverage: Double = 0.99,
         maximumTimeResidualMinutes: Double = 1
     ) {
@@ -262,9 +262,11 @@ public actor NativeAnalysisEngine: AnalysisEngine {
         for stem in stems where stem.isComplete {
             try Task.checkCancellation()
             // A pill is drawn above the plot frame, so the capture rule never
-            // paints over it. One estimated to cross the boundary is read only
-            // when its outline is measured closed; otherwise it stays unknown.
-            let crossesBoundary = stem.pillRect.maxX > layout.dataRightEdgeX
+            // paints over it, but CamAPS cuts a label at the plot's left
+            // border. One estimated to cross either edge is read only when
+            // its outline is measured closed; otherwise it stays unknown.
+            let crossesBoundary = OCREventStemDetector.pillMayBeCut(
+                stem, plotMinX: frame.minX, dataRightEdgeX: layout.dataRightEdgeX)
             // Overlapping pills share pixels: a crop split between two stems
             // can cut a leading digit ("80 g" read as "30 g").
             let hasNeighbour = OCREventStemDetector.hasCompetingNeighbour(stem, among: stems)
@@ -280,6 +282,11 @@ public actor NativeAnalysisEngine: AnalysisEngine {
             // of an overlap; the one behind it is not measurable.
             let measuredRegion = measuredPill.map {
                 pixelImage.normalizedRect(for: hasNeighbour ? OCREventStemDetector.labelRegion(of: $0) : $0)
+            }
+            // Readings from that part are checked against the pill minus its
+            // arc zones only: Vision boxes overshoot the crop by a pixel or two.
+            let evidenceRegion = measuredPill.map {
+                pixelImage.normalizedRect(for: hasNeighbour ? OCREventStemDetector.labelEvidenceRegion(of: $0) : $0)
             }
             let pillRegion = measuredRegion ?? OCRNormalizedRect(x: stem.pillRect.minX, y: stem.pillRect.minY,
                 width: max(0, min(stem.pillRect.maxX, layout.dataRightEdgeX) - stem.pillRect.minX),
@@ -320,7 +327,7 @@ public actor NativeAnalysisEngine: AnalysisEngine {
                 latestObservations = rawObservations
                 let usable = enhanced.filter {
                     $0.boundingBox.maxX <= textRightEdge &&
-                    Self.isUnclippedPillText($0.boundingBox, in: measuredRegion ?? stem.pillRect,
+                    Self.isUnclippedPillText($0.boundingBox, in: evidenceRegion ?? stem.pillRect,
                         imageWidth: cgImage.width, imageHeight: cgImage.height)
                 }
                 candidates += usable.flatMap(\.candidates)

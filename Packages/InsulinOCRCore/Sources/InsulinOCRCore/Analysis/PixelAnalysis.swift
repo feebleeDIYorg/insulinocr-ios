@@ -97,6 +97,64 @@ struct OCRBinaryMask: Sendable, Equatable {
         }
     }
 
+    /// The same mask with every background region set that reaches neither
+    /// the top nor the bottom edge and whose vertical cross-sections are all
+    /// shorter than `maximumThickness`. A ring then reads like a filled disc
+    /// of the same outline. Overlapping rings share one long interior, which
+    /// is still that thin; a ring cut by a side edge (the plot border, the
+    /// capture boundary) is still closed above and below. A larger enclosed
+    /// area stays background.
+    func fillingEnclosedHoles(maximumThickness: Int) -> OCRBinaryMask {
+        var reached = [UInt8](repeating: 0, count: values.count)
+        var queue: [Int] = []
+        func seed(_ x: Int, _ y: Int) {
+            let index = y * width + x
+            guard values[index] == 0, reached[index] == 0 else { return }
+            reached[index] = 1
+            queue.append(index)
+        }
+        // Open background reaches the top or bottom of the crop. A ring cut
+        // by a side edge (the plot's left border, the capture boundary) is
+        // still enclosed above and below and counts as a hole.
+        for x in 0..<width { seed(x, 0); seed(x, height - 1) }
+        // Background connects only through edges: a ring closed by diagonal
+        // steps still encloses its interior.
+        func flood(_ queue: inout [Int], visit: (Int) -> Void) {
+            var cursor = 0
+            while cursor < queue.count {
+                let index = queue[cursor]
+                cursor += 1
+                visit(index)
+                let x = index % width, y = index / width
+                for (nextX, nextY) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+                    where nextX >= 0 && nextX < width && nextY >= 0 && nextY < height {
+                    let next = nextY * width + nextX
+                    guard values[next] == 0, reached[next] == 0 else { continue }
+                    reached[next] = 1
+                    queue.append(next)
+                }
+            }
+        }
+        flood(&queue) { _ in }
+        var result = self
+        for start in values.indices where values[start] == 0 && reached[start] == 0 {
+            reached[start] = 1
+            var hole = [start]
+            flood(&hole) { _ in }
+            // Column-major order makes every vertical run contiguous.
+            let ordered = hole.sorted { ($0 % width, $0 / width) < ($1 % width, $1 / width) }
+            var run = 0, thin = true
+            for (offset, index) in ordered.enumerated() {
+                let previous = offset > 0 ? ordered[offset - 1] : nil
+                run = previous == index - width ? run + 1 : 1
+                if run >= maximumThickness { thin = false; break }
+            }
+            guard thin else { continue }
+            for index in hole { result.values[index] = 1 }
+        }
+        return result
+    }
+
     mutating func clear(rect: OCRPixelRect) {
         let startX = max(0, rect.x)
         let endX = min(width, rect.maxX)
@@ -612,7 +670,9 @@ enum OCREventStemDetector {
     /// or two minutes away. Its lower part then looks like a second stem under
     /// that pill and would split the label between both. The lower part is
     /// dropped only when the stem already carries its own upper pill and the
-    /// pill outline above is centred on exactly one neighbour instead.
+    /// pill above it provably belongs to a neighbour: its outline is centred
+    /// on exactly one neighbour, or an earlier neighbour's pill is measured
+    /// in front and covers the column.
     static func dropStemsBehindNeighbouringPill(
         _ stems: [OCRDetectedEventStem], image: OCRPixelImage
     ) -> [OCRDetectedEventStem] {
@@ -630,6 +690,17 @@ enum OCREventStemDetector {
                     && abs($0.stemRect.minY - stem.stemRect.minY) < 0.015
                     && abs($0.stemRect.midX - stem.stemRect.midX) * width < 0.045 * height
             }
+            // CamAPS paints later events over earlier ones. A pill measured
+            // in front of its neighbours covering this column belongs to an
+            // earlier stem: a lower pill of this later stem would be painted
+            // over it and hide its right arc. A covering front pill of a later
+            // stem proves nothing, an earlier pill can lie beneath it.
+            let x = stem.stemRect.midX * width
+            if neighbours.contains(where: { owner in
+                guard owner.stemRect.midX < stem.stemRect.midX,
+                      let pill = closedPillPixelRect(above: owner, image: image) else { return false }
+                return Double(pill.x) + 2 < x && x < Double(pill.maxX) - 2
+            }) { return false }
             guard neighbours.count == 1,
                   let center = pillBaseCenterX(above: stem, image: image) else { return true }
             return !(abs(center - neighbours[0].stemRect.midX * width) <= 1.5
@@ -676,6 +747,17 @@ enum OCREventStemDetector {
 
     static func pillBaseCenterX(above stem: OCRDetectedEventStem, image: OCRPixelImage) -> Double? {
         pillBaseRun(above: stem, image: image).map { Double($0.lower + $0.upper + 1) / 2 }
+    }
+
+    /// True when the pill estimated above a stem reaches past either side of
+    /// the readable chart: the plot's left border, where CamAPS cuts labels
+    /// of events scrolled out of view, or the capture boundary. Such a label
+    /// may have lost leading or trailing glyphs ("25 g" showing as "5 g")
+    /// and is read only when its outline is measured closed.
+    static func pillMayBeCut(
+        _ stem: OCRDetectedEventStem, plotMinX: Double, dataRightEdgeX: Double
+    ) -> Bool {
+        stem.pillRect.minX < plotMinX || stem.pillRect.maxX > dataRightEdgeX
     }
 
     /// Measured bounds of the pill above a stem, only when its outline is
@@ -775,6 +857,17 @@ enum OCREventStemDetector {
     /// into the rectangle only next to them.
     static func labelRegion(of pill: OCRPixelRect) -> OCRPixelRect {
         let inset = min(pill.width / 3, max(3, pill.height / 5))
+        return OCRPixelRect(x: pill.x + inset, y: pill.y, width: pill.width - 2 * inset, height: pill.height)
+    }
+
+    /// Where a reading from the label region may lie. Vision boxes text a
+    /// few pixels wider than its ink, so a box can touch or pass the label
+    /// region's edge although the label starts a third of the pill height
+    /// inside. A neighbour's glyphs reach into the pill rectangle only at
+    /// the arcs, by under a tenth of the height; a box clear of that zone
+    /// is the pill's own text.
+    static func labelEvidenceRegion(of pill: OCRPixelRect) -> OCRPixelRect {
+        let inset = max(2, (pill.height + 9) / 10)
         return OCRPixelRect(x: pill.x + inset, y: pill.y, width: pill.width - 2 * inset, height: pill.height)
     }
 
@@ -1014,8 +1107,15 @@ enum OCRBasalPathExtractor {
             let rawRate = rateCalibration?.value(at: normalizedY)
             // A fitted zero ordinate can round a few ulps below zero. Do not
             // turn numerical noise into an unknown basal amount, or accept a
-            // materially negative calibration result.
-            let rate = rawRate.flatMap { (-1e-9...20).contains($0) ? max(0, $0) : nil }
+            // materially negative calibration result. A suspended plateau can
+            // end one pixel above the fitted zero where it meets the frame;
+            // a rate within one pixel of zero is below the chart's resolution
+            // and is zero.
+            let ratePerPixel = abs(rateCalibration?.slope ?? 0) / Double(image.height)
+            let rate = rawRate.flatMap { value -> Double? in
+                guard (-1e-9...20).contains(value) else { return nil }
+                return value <= ratePerPixel * (1 + 1e-6) ? 0 : value
+            }
             return OCRBasalStep(
                 startDate: startDate,
                 endDate: endDate,
@@ -1224,10 +1324,15 @@ enum OCRGlucoseExtractor {
         calibration: OCRAxisCalibration?, visibleMinutes: Double,
         isolatedCenters: [Double]
     ) -> OCRGlucoseExtraction {
-        let mask = darkMask(image: image, crop: crop, excludedRects: excludedRects)
         let count = max(1, Int((visibleMinutes / 5).rounded()))
         let minimumDiameter = max(3, image.height / 100)
         let maximumDiameter = max(minimumDiameter, image.height / 20)
+        // CamAPS draws some readings as open circles. Their ring is thinner
+        // than any marker diameter, so a cross-section only exists once the
+        // enclosed interior counts as marker ink. A gap between markers is
+        // never enclosed and is never filled.
+        let mask = darkMask(image: image, crop: crop, excludedRects: excludedRects)
+            .fillingEnclosedHoles(maximumThickness: maximumDiameter)
         var samples: [OCRGlucoseSample] = []
         for bin in 0..<count {
             let start = Int(Double(bin) * Double(crop.width) / Double(count))
