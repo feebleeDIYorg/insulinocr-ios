@@ -525,6 +525,17 @@ private struct ObservationDraftCard: View {
                         }
                     }
                 }
+            // What recognition saw on a cut or covered label, as reading
+            // help for the crop. Never typed into the amount.
+            if let original = draft.original, draft.amountText.isEmpty {
+                let partial = PartialReadingHint.texts(for: original)
+                if !partial.isEmpty {
+                    Text("Die Texterkennung sah hier nur Reste: \(partial.map { "„\($0)“" }.joined(separator: ", ")). Sie können zu einem überlappenden Nachbaretikett gehören und werden nicht übernommen. Menge bitte aus dem Bildausschnitt oder der Pumpe eintragen.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("correction.partialReading")
+                }
+            }
             Toggle("Löschen", isOn: $draft.isDeleted)
                 .tint(.red)
         }
