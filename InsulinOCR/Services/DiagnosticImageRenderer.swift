@@ -52,11 +52,15 @@ actor DiagnosticImageRenderer {
             throw RenderError.contextCreationFailed
         }
 
-        // Work in the top-left coordinate system also used by Vision/domain boxes.
-        context.translateBy(x: 0, y: CGFloat(height))
-        context.scaleBy(x: 1, y: -1)
+        // CGContext.draw renders an image upright only in the native bottom-left
+        // system. Drawing it after the flip below turned the screenshot upside
+        // down while the boxes stayed correct, so the image goes first.
         context.interpolationQuality = .high
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        // Overlays use the top-left coordinate system also used by Vision/domain boxes.
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
         context.setLineJoin(.round)
         context.setLineCap(.round)
 
