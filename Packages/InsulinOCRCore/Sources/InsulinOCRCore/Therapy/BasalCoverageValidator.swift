@@ -10,14 +10,20 @@ enum BasalCoverageValidator {
     /// that interval begins with the observed history. Gaps, overlaps and a
     /// missing end still fail; nothing is filled in.
     static func isComplete(_ segments: [BasalSegment], in window: DateInterval, observedStart: Date?) -> Bool {
+        isComplete(segments, in: judgedWindow(window, observedStart: observedStart,
+            firstSegmentStart: segments.map(\.startDate).min()))
+    }
+
+    /// The part of `window` whose basal history must be covered.
+    static func judgedWindow(_ window: DateInterval, observedStart: Date?, firstSegmentStart: Date?) -> DateInterval {
         guard let observedStart, observedStart.timeIntervalSinceReferenceDate.isFinite,
               observedStart > window.start, observedStart < window.end,
-              let first = segments.map(\.startDate).min(),
+              let first = firstSegmentStart,
               first > window.start, first < window.end,
               first <= observedStart.addingTimeInterval(observedStartTolerance) else {
-            return isComplete(segments, in: window)
+            return window
         }
-        return isComplete(segments, in: DateInterval(start: first, end: window.end))
+        return DateInterval(start: first, end: window.end)
     }
 
     static func isComplete(_ segments: [BasalSegment], in window: DateInterval) -> Bool {
@@ -45,5 +51,17 @@ enum BasalCoverageValidator {
             coveredUntil = interval.end
         }
         return referenceDate.timeIntervalSince(coveredUntil) <= epsilon
+    }
+}
+
+/// The interval in which basal history must be complete for a case, by the
+/// same rule as the effective-data check, so a review offers exactly the
+/// gaps that keep basal IOB unavailable and no others.
+public enum BasalReviewWindow {
+    public static func interval(
+        activityWindow: DateInterval, observedStart: Date?, firstBasalStart: Date?
+    ) -> DateInterval {
+        BasalCoverageValidator.judgedWindow(activityWindow, observedStart: observedStart,
+            firstSegmentStart: firstBasalStart)
     }
 }

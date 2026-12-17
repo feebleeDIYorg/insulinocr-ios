@@ -54,6 +54,9 @@ struct CorrectionEditorView: View {
                     caseID: record.id,
                     library: library,
                     observations: analysisRun.observations,
+                    gaps: drafts.compactMap { draft in
+                        draft.gapBox.map { BasalGapMark(id: draft.id, box: $0) }
+                    },
                     selectedObservationID: $selectedObservationID
                 )
                 .frame(maxWidth: .infinity)
@@ -65,6 +68,9 @@ struct CorrectionEditorView: View {
                     if let screenshot, let original = selected.original {
                         ObservationCropView(screenshot: screenshot, kind: original.kind,
                                             boundingBox: original.boundingBox)
+                    } else if let screenshot, let gapBox = selected.gapBox {
+                        // A gap has no observation; its time span is shown instead.
+                        ObservationCropView(screenshot: screenshot, kind: .basalRate, boundingBox: gapBox)
                     }
                     ObservationDraftCard(
                         draft: binding(for: selected), isSelected: true,
@@ -103,8 +109,6 @@ struct CorrectionEditorView: View {
                 Text("\(filteredDrafts.count) von \(drafts.count) Datenpunkten. Zum Bearbeiten einen Eintrag öffnen. Alle Werte bleiben im QA-Export enthalten.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-
-                basalGapReview(analysisRun: analysisRun)
 
                 if filteredDrafts.isEmpty {
                     Text("Keine Datenpunkte in diesem Filter. Andere Typen lassen sich über das Filtermenü auswählen.")
@@ -150,6 +154,9 @@ struct CorrectionEditorView: View {
             .padding()
         }
         .onChange(of: filter) { visibleLimit = 20 }
+        .onChange(of: basalCoverage) {
+            for id in syncBasalGaps(analysisRun: analysisRun) { review.append(id) }
+        }
     }
 
     /// Title of the selected data point with the step controls of the review.
@@ -197,54 +204,40 @@ struct CorrectionEditorView: View {
         }
     }
 
-    @ViewBuilder
-    private func basalGapReview(analysisRun: AnalysisRun) -> some View {
-        if !analysisRun.quality.blockers.contains(.invalidTimeAxis),
-           !analysisRun.quality.blockers.contains(.invalidBasalAxis) {
-            let start = max(analysisRun.calibration.timeStart,
-                            record.captureTime.addingTimeInterval(-Double(appModel.settings.diaMinutes) * 60))
-            if start < record.captureTime {
-                let intervals = drafts.compactMap { draft -> DateInterval? in
-                    guard !draft.isDeleted, draft.kind == .basalRate,
-                          let end = draft.endDate, end > draft.startDate else { return nil }
-                    return DateInterval(start: draft.startDate, end: end)
-                }
-                let gaps = BasalGapReview.gaps(intervals: intervals,
-                    in: DateInterval(start: start, end: record.captureTime))
-                if !gaps.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Lücken der Basalhistorie").font(.headline)
-                        Text("Prüfe diese Zeiträume und trage eine dir bekannte Basalrate ein. Die Grenzen werden sekundengenau übernommen; die Rate bleibt zur Eingabe leer.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                        ForEach(Array(gaps.prefix(3).enumerated()), id: \.offset) { item in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Von: \(item.element.start.formatted(.dateTime.day().month().hour().minute().second()))")
-                                Text("Bis: \(item.element.end.formatted(.dateTime.day().month().hour().minute().second()))")
-                                Button("Basalintervall prüfen") { addBasalGap(item.element) }
-                                    .accessibilityIdentifier("correction.reviewBasalGap")
-                                    .disabled(isSaving)
-                            }
-                            .font(.footnote.monospacedDigit())
-                        }
-                        if gaps.count > 3 {
-                            Text("Weitere Zeitlücken werden nach diesen Einträgen angezeigt.").font(.footnote)
-                        }
-                    }
-                    .padding()
-                    .background(.thinMaterial, in: .rect(cornerRadius: 14))
-                }
-            }
+    /// Basal history the analysis did not cover inside the activity window.
+    /// Each uncovered interval becomes an open data point of the review, like
+    /// an unreadable amount: same sequence, count, crop and number pad. Its
+    /// rate stays empty until the user enters a known one; an empty gap is
+    /// not saved. Called on load and whenever basal coverage changes, so a
+    /// deleted segment reopens its interval.
+    private func syncBasalGaps(analysisRun: AnalysisRun) -> [UUID] {
+        guard !analysisRun.quality.blockers.contains(.invalidTimeAxis),
+              !analysisRun.quality.blockers.contains(.invalidBasalAxis) else { return [] }
+        let activityStart = record.captureTime.addingTimeInterval(-Double(appModel.settings.diaMinutes) * 60)
+        guard activityStart < record.captureTime else { return [] }
+        let intervals = basalCoverage
+        // The same window the effective-data check uses: the activity window,
+        // or from the first segment when it starts with the screenshot.
+        let window = BasalReviewWindow.interval(
+            activityWindow: DateInterval(start: activityStart, end: record.captureTime),
+            observedStart: analysisRun.calibration.timeStart,
+            firstBasalStart: intervals.map(\.start).min())
+        let gaps = BasalGapReview.gaps(intervals: intervals, in: window)
+        let added = gaps.map { gap in
+            ObservationDraft(gap: gap, box: ScreenshotTimeSpan.box(
+                for: gap, calibration: analysisRun.calibration, observations: analysisRun.observations))
         }
+        drafts.append(contentsOf: added)
+        return added.map(\.id)
     }
 
-    private func addBasalGap(_ gap: DateInterval) {
-        var draft = ObservationDraft(newKind: .basalRate, date: gap.end)
-        draft.startDate = gap.start
-        draft.endDate = gap.end
-        drafts.append(draft)
-        review.append(draft.id)
-        selectedObservationID = draft.id
-        filter = .basal
+    /// What decides basal gaps: the extent of every basal data point kept.
+    private var basalCoverage: [DateInterval] {
+        drafts.compactMap { draft in
+            guard !draft.isDeleted, draft.kind == .basalRate, let end = draft.endDate,
+                  end > draft.startDate else { return nil }
+            return DateInterval(start: draft.startDate, end: end)
+        }
     }
 
     private var filteredDrafts: [ObservationDraft] {
@@ -326,10 +319,14 @@ struct CorrectionEditorView: View {
                     ? $0.id.uuidString < $1.id.uuidString
                     : $0.startDate < $1.startDate
             }.map(ObservationDraft.init)
+            _ = syncBasalGaps(analysisRun: run)
             filter = drafts.contains(where: { $0.amountText.isEmpty }) ? .unconfirmed : .basal
-            // Reviewed in time order, left to right in the screenshot.
-            review = ReviewSequence(ids: drafts.filter { $0.amountText.isEmpty }.map(\.id))
-            selectedObservationID = filteredDrafts.first?.id
+            // Reviewed in time order, left to right in the screenshot; basal
+            // gaps take their place among the unreadable amounts.
+            review = ReviewSequence(ids: drafts.filter { $0.amountText.isEmpty }
+                .sorted { $0.startDate == $1.startDate ? $0.id.uuidString < $1.id.uuidString : $0.startDate < $1.startDate }
+                .map(\.id))
+            selectedObservationID = review.ids.first ?? filteredDrafts.first?.id
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -399,9 +396,15 @@ private struct ObservationDraft: Identifiable, Equatable {
     var endDate: Date?
     var amountText: String
     var isDeleted: Bool
+    /// Set for an uncovered basal interval: where its time span lies in the
+    /// screenshot, nil when the run has no geometry to place it.
+    let gapBox: NormalizedBoundingBox?
+    let isBasalGap: Bool
 
     init(_ observation: RawObservation) {
         id = observation.id
+        gapBox = nil
+        isBasalGap = false
         original = observation
         kind = observation.kind
         startDate = observation.startDate
@@ -412,6 +415,8 @@ private struct ObservationDraft: Identifiable, Equatable {
 
     init(newKind: ObservationKind, date: Date) {
         id = UUID()
+        gapBox = nil
+        isBasalGap = false
         original = nil
         kind = newKind
         startDate = newKind == .basalRate ? date.addingTimeInterval(-300) : date
@@ -420,7 +425,21 @@ private struct ObservationDraft: Identifiable, Equatable {
         isDeleted = false
     }
 
+    /// An uncovered basal interval with exact boundaries and an empty rate.
+    init(gap: DateInterval, box: NormalizedBoundingBox?) {
+        id = UUID()
+        gapBox = box
+        isBasalGap = true
+        original = nil
+        kind = .basalRate
+        startDate = gap.start
+        endDate = gap.end
+        amountText = ""
+        isDeleted = false
+    }
+
     var kindTitle: String {
+        if isBasalGap { return "Basallücke (IE/h)" }
         switch kind {
         case .basalRate: "Basalrate (IE/h)"
         case .glucose: "Glukose (mmol/l)"
@@ -438,6 +457,8 @@ private struct ObservationDraft: Identifiable, Equatable {
         if isDeleted {
             return original == nil ? nil : .delete(targetID: id)
         }
+        // A gap without an entered rate stays a gap, as before review.
+        if isBasalGap && parsedAmount == nil { return nil }
         let replacement = makeObservation()
         guard let original else { return .add(replacement) }
         let unchanged = kind == original.kind
@@ -489,7 +510,7 @@ private struct ObservationDraftCard: View {
                     Label(kindTitle(draft.kind), systemImage: kindSymbol(draft.kind))
                         .font(.headline)
                     Spacer()
-                    Text(draft.original == nil ? "Neu" : "Erkannt")
+                    Text(draft.isBasalGap ? "Lücke" : draft.original == nil ? "Neu" : "Erkannt")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -502,6 +523,14 @@ private struct ObservationDraftCard: View {
                 Text("Bolus").tag(ObservationKind.bolus)
                 Text("Kohlenhydrate").tag(ObservationKind.carbohydrate)
                 Text("Unklassifiziert").tag(ObservationKind.eventStem)
+            }
+            // A gap is basal history by definition.
+            .disabled(draft.isBasalGap)
+            if draft.isBasalGap {
+                Text("Hier fehlt die Basalhistorie. Trage eine dir bekannte Rate ein; leer bleibt die Lücke bestehen. Die Grenzen sind sekundengenau.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("correction.basalGapHint")
             }
             DatePicker("Zeit", selection: $draft.startDate)
             if draft.kind == .basalRate {
@@ -536,8 +565,11 @@ private struct ObservationDraftCard: View {
                         .accessibilityIdentifier("correction.partialReading")
                 }
             }
-            Toggle("Löschen", isOn: $draft.isDeleted)
-                .tint(.red)
+            // Leaving the rate empty keeps a gap; there is nothing to delete.
+            if !draft.isBasalGap {
+                Toggle("Löschen", isOn: $draft.isDeleted)
+                    .tint(.red)
+            }
         }
         .disabled(draft.isDeleted && draft.original == nil)
         .padding()
@@ -575,6 +607,7 @@ private struct ScreenshotObservationOverlay: View {
     let caseID: UUID
     let library: CaseLibraryStore
     let observations: [RawObservation]
+    let gaps: [BasalGapMark]
     @Binding var selectedObservationID: UUID?
     @State private var image: UIImage?
     @State private var aspectRatio = 2.0
@@ -590,6 +623,11 @@ private struct ScreenshotObservationOverlay: View {
                 ProgressView()
             }
             GeometryReader { proxy in
+                // A gap spans the plot height; drawn first, it stays beneath
+                // the observations, which remain tappable inside it.
+                ForEach(gaps) { gap in
+                    gapButton(gap, size: proxy.size)
+                }
                 ForEach(observations) { observation in
                     overlayButton(observation, size: proxy.size)
                 }
@@ -619,6 +657,26 @@ private struct ScreenshotObservationOverlay: View {
             y: (box.y + box.height / 2) * size.height
         )
         .accessibilityLabel("\(kindTitle(observation.kind)), Konfidenz \(Int(observation.confidence.overall * 100)) Prozent")
+    }
+
+    private func gapButton(_ gap: BasalGapMark, size: CGSize) -> some View {
+        let selected = selectedObservationID == gap.id
+        return Button {
+            selectedObservationID = gap.id
+        } label: {
+            Rectangle()
+                .fill(Color.blue.opacity(selected ? 0.18 : 0.06))
+                .overlay {
+                    Rectangle().stroke(Color.blue, style: StrokeStyle(lineWidth: selected ? 3 : 1, dash: [6, 4]))
+                }
+        }
+        .buttonStyle(.plain)
+        .frame(width: max(1, gap.box.width * size.width), height: max(1, gap.box.height * size.height))
+        .position(
+            x: (gap.box.x + gap.box.width / 2) * size.width,
+            y: (gap.box.y + gap.box.height / 2) * size.height
+        )
+        .accessibilityLabel("Lücke der Basalhistorie")
     }
 
     private func loadImage() async {
@@ -655,4 +713,10 @@ private struct ScreenshotObservationOverlay: View {
         case .eventStem: "Unklassifiziert"
         }
     }
+}
+
+/// Screenshot span of an uncovered basal interval in the overview.
+private struct BasalGapMark: Identifiable {
+    let id: UUID
+    let box: NormalizedBoundingBox
 }
