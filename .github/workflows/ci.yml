@@ -57,11 +57,11 @@ jobs:
     timeout-minutes: 45
     env:
       APPLE_TEAM_ID: SIMULATOR1
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       XCODEGEN_VERSION: 2.42.0
       XCODEGEN_SHA256: a760b4bf97460341316a2c00d8c87b2946c6c2729eb57e9a72abb3ef7bc0ef82
       SIMULATOR_DEVICE: iPhone 17
-      SIMULATOR_OS: "27.0"
+      SIMULATOR_OS: "27.2"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,8 +71,8 @@ jobs:
       - name: Verify Xcode
         run: |
           set -euo pipefail
-          test "$(xcodebuild -version | sed -n '1p')" = "Xcode 27.1"
-          test "$(xcodebuild -version | sed -n '2p')" = "Build version 27A9275"
+          test "$(xcodebuild -version | sed -n '1p')" = "Xcode 27.2"
+          test "$(xcodebuild -version | sed -n '2p')" = "Build version 27B52"
 
       - name: Install pinned XcodeGen
         run: |
@@ -113,7 +113,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 Scripts/prepare_ui_test_host.py \
-            --device "${SIMULATOR_DEVICE}" --os "${SIMULATOR_OS}" \
+            --device "${SIMULATOR_DEVICE}" --os "${SIMULATOR_OS}" --create \
             --derived-data build/DerivedData
 
       - name: Execute app integration and UI tests

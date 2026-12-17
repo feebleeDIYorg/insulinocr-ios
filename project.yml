@@ -5,7 +5,7 @@ options:
   createIntermediateGroups: true
   developmentLanguage: de
   minimumXcodeGenVersion: 2.42.0
-  xcodeVersion: "27.1"
+  xcodeVersion: "27.2"
   deploymentTarget:
     iOS: "18.0"
 

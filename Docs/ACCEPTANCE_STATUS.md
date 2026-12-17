@@ -35,7 +35,7 @@ version only, never by attaching health data.
 
 | # | Gate | Status | Evidence | Updated |
 |---|---|---|---|---|
-| B1 | Pinned toolchain (Xcode 27.1 `27A9275`, XcodeGen 2.42.0, Ruby 3.4.12, Bundler 4.0.20, Fastlane 2.241.1) | ✅ Passed | `ci.yml` jobs verify every version before running repository code | 2026-11-04 |
+| B1 | Pinned toolchain (Xcode 27.2 `27B52`, XcodeGen 2.42.0, Ruby 3.4.12, Bundler 4.0.20, Fastlane 2.241.1) | ✅ Passed | `ci.yml` jobs verify every version before running repository code; moved from Xcode 27.1 after the 2026-12-16 runner image | 2026-12-17 |
 | B2 | CI passes without signing secrets (package, app, integration, UI) | ✅ Passed | `ci` run #55 on `8263bd2` | 2026-11-04 |
 | B3 | Delivery lanes and credential policy tests | ✅ Passed | `delivery-config` job, `Scripts/test_*.rb` | 2026-11-04 |
 | B4 | Read-only Match signing and internal TestFlight upload path | ✅ Passed | `4. Build and TestFlight` run #11 (`qa_upload`) on `8263bd2`; the preceding `qa_distribute` recovery run #10 failed | 2026-11-04 |

@@ -18,8 +18,12 @@ bundle exec fastlane ios test
 
 `SIMULATOR_DEVICE` defaults to `iPhone 17 Pro`; `SIMULATOR_OS` can select an
 installed runtime. `SIMULATOR_UDID` takes precedence when selecting an owned QA
-Simulator; Fastlane forwards it to the preparation script. CI explicitly selects
-iPhone 17 on iOS 27.0. The preparation
+Simulator; Fastlane forwards it to the preparation script. CI passes `--create`:
+the script then creates its own iPhone 17 on exactly the generic iOS 27.2
+runtime instead of relying on the runner image's preinstalled simulators. The
+xcode-27-arm64 image of 2026-12-16 added iOS 27.2; Xcode 27.1 then no longer
+offered the preinstalled iOS 27.0 iPhone 17 as a destination for the share host,
+and CI moved to Xcode 27.2. The preparation
 script builds and installs a separate Simulator-only `InsulinOCRShareTestHost`.
 The shipping app does not depend on or embed that host, and signing automation
 does not register its bundle identifier with Apple.
