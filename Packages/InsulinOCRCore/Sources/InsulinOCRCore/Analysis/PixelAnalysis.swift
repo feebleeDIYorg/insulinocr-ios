@@ -357,9 +357,13 @@ enum OCRLayoutDetector {
         func neutral(_ c: OCRPixelColor) -> Bool {
             abs(Int(c.red) - Int(c.green)) <= 8 && abs(Int(c.red) - Int(c.blue)) <= 8
         }
+        // CamAPS screenshots are Display P3. Drawn into the sRGB analysis
+        // buffer, the yellow tint gains red over green: the target-range band
+        // (239,232,206) becomes (241,232,203). Yellow may therefore lead green
+        // by more than a neutral grey may differ either way.
         func neutralOrYellow(_ c: OCRPixelColor) -> Bool {
             let r = Int(c.red), g = Int(c.green), blue = Int(c.blue)
-            return abs(r - g) <= 8 && blue <= r + 8 && r - blue <= 60
+            return (-8...14).contains(r - g) && blue <= r + 8 && r - blue <= 60
         }
         func fraction(_ x: Int, lower: Bool, matches: (OCRPixelColor) -> Bool) -> Double {
             let start = lower ? b.y + b.height * 2 / 3 : b.y + 3

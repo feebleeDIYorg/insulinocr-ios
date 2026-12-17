@@ -156,6 +156,16 @@ panel (`testMarkerOnYellowHistoryIsDetectedAndKeepsTimeAnchorOnGridline`,
 `testGridlineInsideYellowHistoryIsNotCaptureMarker`). The colours come from one
 private screenshot and are not validated on a corpus.
 
+Native analysis 1.18.0 fixes the same screenshot on device. CamAPS screenshots
+are Display P3; the analysis draws them into an sRGB buffer, where the yellow
+tint gains red over green. The target-range band left of the marker turns from
+(239,232,206) into (241,232,203), exceeding the neutral `|r − g| ≤ 8`, and 1.17.0
+still missed the marker on device with the identical 1.24 minute residual. The
+1.17.0 test used the raw P3 values and passed. The marker's side colours now
+allow red to lead green by up to 14, and the test fixture uses the sRGB values
+the device sees, including the band. Fixtures for colour thresholds should be
+taken from the converted analysis buffer, not from the file's raw pixels.
+
 Known landscape layouts from 1 to 48 hours are supported. Unknown layouts are
 rejected as `unsupportedLayout`. A fully visible event stem with an uncertain
 amount becomes `amountUnknown` and blocks the relevant IOB or COB component.

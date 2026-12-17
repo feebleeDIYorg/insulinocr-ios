@@ -12,14 +12,18 @@ final class CaptureMarkerTests: XCTestCase {
             let i = (y * width + x) * 4
             bytes[i] = color.0; bytes[i+1] = color.1; bytes[i+2] = color.2
         }
-        // Colours measured on a CamAPS screenshot with a yellow-tinted history:
-        // light yellow before the marker, the tint through the future panel,
-        // a dark marker and lighter gridlines.
-        let panel: (UInt8, UInt8, UInt8) = yellowHistory ? (214,211,194) : (216,216,217)
+        // Colours of a CamAPS screenshot with a yellow-tinted history, as the
+        // device sees them: the Display P3 file drawn into the sRGB analysis
+        // buffer. Light yellow before the marker with the darker target-range
+        // band in its lower part, the tint through the future panel, a dark
+        // marker and lighter gridlines. The band's red leads green by 9; with
+        // the raw P3 values the marker had passed this test yet failed on device.
+        let panel: (UInt8, UInt8, UInt8) = yellowHistory ? (215,211,192) : (216,216,217)
         let rule: (UInt8, UInt8, UInt8) = yellowHistory ? (142,142,147) : (150,150,155)
         for y in 50..<450 {
             if yellowHistory {
-                for x in 100..<marker { paint(x,y,(254,248,220)) }
+                let history: (UInt8, UInt8, UInt8) = (316..<360).contains(y) ? (241,232,203) : (255,248,217)
+                for x in 100..<marker { paint(x,y,history) }
                 // A past gridline inside the yellow period is no capture marker.
                 for x in 400..<402 { paint(x,y,(150,150,155)) }
             }
