@@ -1,0 +1,29 @@
+name: sim-probe
+# Throwaway diagnosis: which Xcode sees which simulators on the current runner image.
+on:
+  push:
+    branches: [claude/sim-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - name: Runtimes
+        run: xcrun simctl list runtimes; xcrun simctl list devices available | grep -E "iPhone 17 |-- iOS" || true
+      - name: Probe each Xcode
+        run: |
+          for app in Xcode_27.1 Xcode_27.2 Xcode_27.3; do
+            export DEVELOPER_DIR=/Applications/$app.app/Contents/Developer
+            echo "===== $app: $(xcodebuild -version | tr '\n' ' ')"
+            xcrun simctl list runtimes | grep iOS || true
+            mkdir -p /tmp/p && cd /tmp/p && rm -rf * && cat > Package.swift <<'P'
+          // swift-tools-version: 5.9
+          import PackageDescription
+          let package = Package(name: "P", platforms: [.iOS(.v18)], targets: [.target(name: "P")])
+          P
+            mkdir -p Sources/P && echo 'public let x = 1' > Sources/P/x.swift
+            xcodebuild -showdestinations -scheme P 2>&1 | grep -E "iOS Simulator" | grep -v placeholder | head -8 || true
+            cd - >/dev/null
+          done
