@@ -736,6 +736,17 @@ enum OCREventStemDetector {
         pillBaseRun(above: stem, image: image).map { Double($0.lower + $0.upper + 1) / 2 }
     }
 
+    /// True when the pill estimated above a stem reaches past either side of
+    /// the readable chart: the plot's left border, where CamAPS cuts labels
+    /// of events scrolled out of view, or the capture boundary. Such a label
+    /// may have lost leading or trailing glyphs ("25 g" showing as "5 g")
+    /// and is read only when its outline is measured closed.
+    static func pillMayBeCut(
+        _ stem: OCRDetectedEventStem, plotMinX: Double, dataRightEdgeX: Double
+    ) -> Bool {
+        stem.pillRect.minX < plotMinX || stem.pillRect.maxX > dataRightEdgeX
+    }
+
     /// Measured bounds of the pill above a stem, only when its outline is
     /// closed: flat base and top, both end arcs, and paper beyond each arc.
     /// An outline cut by a neighbouring pill or an image edge returns nil.

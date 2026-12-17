@@ -341,6 +341,44 @@ final class AnalysisPipelineTests: XCTestCase {
             above: stem, image: image(rightEnd: true, paperBeyond: false)))
     }
 
+    func testPillCutAtThePlotsLeftBorderIsNeverMeasured() throws {
+        let width = 1_000, height = 500
+        var bytes = [UInt8](repeating: 255, count: width * height * 4)
+        func set(_ x: Int, _ y: Int, _ value: UInt8) {
+            for channel in 0..<3 { bytes[(y * width + x) * 4 + channel] = value }
+        }
+        func pill(left: Int, right: Int, visibleFrom: Int = 0) {
+            let top = 60.0, bottom = 85.0, radius = (bottom - top) / 2, centreY = (top + bottom) / 2
+            for y in 58..<87 {
+                for x in max(visibleFrom, left - 2)...(right + 2) {
+                    let px = Double(x) + 0.5, py = Double(y) + 0.5
+                    let nearestX = min(max(px, Double(left) + radius), Double(right + 1) - radius)
+                    let distance = ((px - nearestX) * (px - nearestX)
+                        + (py - centreY) * (py - centreY)).squareRoot() - radius
+                    if distance <= 0 { set(x, y, distance >= -2 ? 199 : 255) }
+                }
+            }
+        }
+        func stem(_ xs: Range<Int>) {
+            for y in 85..<130 { for x in xs { set(x, y, 0) } }
+        }
+        // CamAPS scrolls the chart under a fixed axis: the pill of an event
+        // just after the left border loses its left end, and with it the
+        // leading digit of its label. A pill well inside stays closed.
+        pill(left: 70, right: 150, visibleFrom: 100); stem(109..<112)
+        pill(left: 600, right: 680); stem(639..<642)
+        let image = OCRPixelImage(width: width, height: height, rgba: bytes)
+        let frame = OCRNormalizedRect(x: 0.1, y: 0.2, width: 0.8, height: 0.65)
+        let stems = OCREventStemDetector.detect(image: image, plotFrame: frame)
+        XCTAssertEqual(stems.count, 2)
+        XCTAssertTrue(OCREventStemDetector.pillMayBeCut(stems[0], plotMinX: frame.minX, dataRightEdgeX: 0.85))
+        XCTAssertNil(OCREventStemDetector.closedPillPixelRect(above: stems[0], image: image))
+        XCTAssertFalse(OCREventStemDetector.pillMayBeCut(stems[1], plotMinX: frame.minX, dataRightEdgeX: 0.85))
+        XCTAssertNotNil(OCREventStemDetector.closedPillPixelRect(above: stems[1], image: image))
+        // The capture boundary cuts on the right in the same way.
+        XCTAssertTrue(OCREventStemDetector.pillMayBeCut(stems[1], plotMinX: frame.minX, dataRightEdgeX: 0.66))
+    }
+
     func testFrontPillOfAnOverlappingPairIsMeasuredAndTheHiddenOneIsNot() throws {
         let width = 1_000, height = 500
         var bytes = [UInt8](repeating: 255, count: width * height * 4)

@@ -262,9 +262,11 @@ public actor NativeAnalysisEngine: AnalysisEngine {
         for stem in stems where stem.isComplete {
             try Task.checkCancellation()
             // A pill is drawn above the plot frame, so the capture rule never
-            // paints over it. One estimated to cross the boundary is read only
-            // when its outline is measured closed; otherwise it stays unknown.
-            let crossesBoundary = stem.pillRect.maxX > layout.dataRightEdgeX
+            // paints over it, but CamAPS cuts a label at the plot's left
+            // border. One estimated to cross either edge is read only when
+            // its outline is measured closed; otherwise it stays unknown.
+            let crossesBoundary = OCREventStemDetector.pillMayBeCut(
+                stem, plotMinX: frame.minX, dataRightEdgeX: layout.dataRightEdgeX)
             // Overlapping pills share pixels: a crop split between two stems
             // can cut a leading digit ("80 g" read as "30 g").
             let hasNeighbour = OCREventStemDetector.hasCompetingNeighbour(stem, among: stems)
