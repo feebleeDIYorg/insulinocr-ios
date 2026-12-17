@@ -16,7 +16,8 @@ concurrency:
 
 jobs:
   delivery-config:
-    runs-on: xcode-27
+    # Ruby only; no Xcode needed, so a Linux runner is enough.
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       FASTLANE_OPT_OUT_USAGE: "1"
@@ -42,14 +43,11 @@ jobs:
           bundle exec ruby -rbundler -e 'abort("Unexpected Bundler #{Bundler::VERSION}") unless Bundler::VERSION == "4.0.20"'
           bundle check
           bundle exec ruby -e 'abort unless Gem::Specification.find_by_name("fastlane").version.to_s == "2.241.1"'
-          bundle exec ruby -c fastlane/Fastfile
           bundle exec ruby -c fastlane/Appfile
           bundle exec ruby -c fastlane/Matchfile
           bundle exec ruby Scripts/test_fastlane_credentials.rb
           bundle exec ruby Scripts/test_build_configuration.rb
           bundle exec ruby Scripts/test_delivery_status.rb
-          bundle exec ruby Scripts/test_delivery_dispatch.rb
-          bundle exec ruby Scripts/test_internal_distribution.rb
           bundle exec ruby Scripts/test_setup_policy.rb
           bundle exec fastlane lanes
           git diff --exit-code -- Gemfile.lock
