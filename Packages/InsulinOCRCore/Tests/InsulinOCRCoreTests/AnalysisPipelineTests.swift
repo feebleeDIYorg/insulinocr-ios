@@ -420,6 +420,17 @@ final class AnalysisPipelineTests: XCTestCase {
         let label = OCREventStemDetector.labelRegion(of: front)
         XCTAssertGreaterThan(label.x, front.x + 3)
         XCTAssertLessThan(label.maxX, front.maxX - 3)
+        // Readings may overshoot that crop but must stay clear of the arcs.
+        let evidence = OCREventStemDetector.labelEvidenceRegion(of: front)
+        XCTAssertLessThan(evidence.x, label.x)
+        XCTAssertGreaterThan(evidence.maxX, label.maxX)
+        XCTAssertGreaterThanOrEqual(evidence.x, front.x + front.height / 10)
+        XCTAssertLessThanOrEqual(evidence.maxX, front.maxX - front.height / 10)
+        // The reference case: a 51-pixel front pill at 1849, whose "2.4 IE"
+        // reading was boxed from 1858 while the label crop started at 1859.
+        let reference = OCRPixelRect(x: 1_849, y: 97, width: 125, height: 51)
+        XCTAssertEqual(OCREventStemDetector.labelRegion(of: reference).x, 1_859)
+        XCTAssertEqual(OCREventStemDetector.labelEvidenceRegion(of: reference).x, 1_855)
         XCTAssertTrue(OCREventStemDetector.hasCompetingNeighbour(stems[1], among: stems))
     }
 

@@ -283,6 +283,11 @@ public actor NativeAnalysisEngine: AnalysisEngine {
             let measuredRegion = measuredPill.map {
                 pixelImage.normalizedRect(for: hasNeighbour ? OCREventStemDetector.labelRegion(of: $0) : $0)
             }
+            // Readings from that part are checked against the pill minus its
+            // arc zones only: Vision boxes overshoot the crop by a pixel or two.
+            let evidenceRegion = measuredPill.map {
+                pixelImage.normalizedRect(for: hasNeighbour ? OCREventStemDetector.labelEvidenceRegion(of: $0) : $0)
+            }
             let pillRegion = measuredRegion ?? OCRNormalizedRect(x: stem.pillRect.minX, y: stem.pillRect.minY,
                 width: max(0, min(stem.pillRect.maxX, layout.dataRightEdgeX) - stem.pillRect.minX),
                 height: stem.pillRect.height)
@@ -322,7 +327,7 @@ public actor NativeAnalysisEngine: AnalysisEngine {
                 latestObservations = rawObservations
                 let usable = enhanced.filter {
                     $0.boundingBox.maxX <= textRightEdge &&
-                    Self.isUnclippedPillText($0.boundingBox, in: measuredRegion ?? stem.pillRect,
+                    Self.isUnclippedPillText($0.boundingBox, in: evidenceRegion ?? stem.pillRect,
                         imageWidth: cgImage.width, imageHeight: cgImage.height)
                 }
                 candidates += usable.flatMap(\.candidates)

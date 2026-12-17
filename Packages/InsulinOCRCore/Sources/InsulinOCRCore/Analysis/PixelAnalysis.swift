@@ -847,6 +847,17 @@ enum OCREventStemDetector {
         return OCRPixelRect(x: pill.x + inset, y: pill.y, width: pill.width - 2 * inset, height: pill.height)
     }
 
+    /// Where a reading from the label region may lie. Vision boxes text a
+    /// few pixels wider than its ink, so a box can touch or pass the label
+    /// region's edge although the label starts a third of the pill height
+    /// inside. A neighbour's glyphs reach into the pill rectangle only at
+    /// the arcs, by under a tenth of the height; a box clear of that zone
+    /// is the pill's own text.
+    static func labelEvidenceRegion(of pill: OCRPixelRect) -> OCRPixelRect {
+        let inset = max(2, (pill.height + 9) / 10)
+        return OCRPixelRect(x: pill.x + inset, y: pill.y, width: pill.width - 2 * inset, height: pill.height)
+    }
+
     /// Glyph structure of the label inside a closed pill, from ink alone.
     ///
     /// CamAPS sets "<number> <unit>": glyphs are ink columns separated by
