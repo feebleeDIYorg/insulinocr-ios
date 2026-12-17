@@ -18,12 +18,9 @@ jobs:
             export DEVELOPER_DIR=/Applications/$app.app/Contents/Developer
             echo "===== $app: $(xcodebuild -version | tr '\n' ' ')"
             xcrun simctl list runtimes | grep iOS || true
-            mkdir -p /tmp/p && cd /tmp/p && rm -rf * && cat > Package.swift <<'P'
-          // swift-tools-version: 5.9
-          import PackageDescription
-          let package = Package(name: "P", platforms: [.iOS(.v18)], targets: [.target(name: "P")])
-          P
-            mkdir -p Sources/P && echo 'public let x = 1' > Sources/P/x.swift
-            xcodebuild -showdestinations -scheme P 2>&1 | grep -E "iOS Simulator" | grep -v placeholder | head -8 || true
+            rm -rf /tmp/p && mkdir -p /tmp/p/Sources/P && cd /tmp/p
+            printf '%s\n' '// swift-tools-version: 5.9' 'import PackageDescription' 'let package = Package(name: "P", platforms: [.iOS(.v18)], targets: [.target(name: "P")])' > Package.swift
+            echo 'public let x = 1' > Sources/P/x.swift
+            xcodebuild -showdestinations -scheme P 2>&1 | grep -E "iOS Simulator|error" | grep -v placeholder | head -12 || true
             cd - >/dev/null
           done
