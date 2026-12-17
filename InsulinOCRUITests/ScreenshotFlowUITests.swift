@@ -85,7 +85,14 @@ final class ScreenshotFlowUITests: XCTestCase {
         XCTAssertTrue(corrected.waitForExistence(timeout: 10), app.debugDescription)
         let correctedLabel = corrected.label
         toolbarAction("Simulation", in: app).tap()
-        XCTAssertTrue(app.textFields["simulation.name"].waitForExistence(timeout: 5), app.debugDescription)
+        // From iOS 27.2 the chart section is tall enough to push the scenario
+        // section below the fold, and Form only creates rows that are on screen.
+        let scenarioNameField = app.textFields["simulation.name"]
+        for _ in 0..<6 {
+            if scenarioNameField.waitForExistence(timeout: 1), scenarioNameField.isHittable { break }
+            scrollUpALittle(in: app)
+        }
+        XCTAssertTrue(scenarioNameField.waitForExistence(timeout: 5), app.debugDescription)
         replace(app.textFields["simulation.name"], with: scenarioName)
         closeSimulationKeyboard(in: app)
         // Events are rows of a list; each starts at the capture time (offset 0).

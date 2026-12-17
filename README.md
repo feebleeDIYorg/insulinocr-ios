@@ -52,7 +52,7 @@ The `.xcodeproj` is generated and intentionally not committed.
 
 Requirements:
 
-- Xcode 27.1 (`27A9275`)
+- Xcode 27.2 (`27B52`)
 - XcodeGen 2.42.0
 - Ruby 3.4.12
 - Bundler 4.0.20

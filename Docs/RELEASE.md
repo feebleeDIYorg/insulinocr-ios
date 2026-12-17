@@ -49,7 +49,7 @@ Track the current state and evidence of every gate below in
   GitHub-hosted Apple-silicon runner label, not a self-hosted runner
   requirement. The workflow still verifies the exact Xcode version and build
   before executing repository code.
-- Xcode is exactly 27.1 (`27A9275`) and XcodeGen is 2.42.0.
+- Xcode is exactly 27.2 (`27B52`) and XcodeGen is 2.42.0.
 - Ruby is 3.4.12, Bundler is 4.0.20, Fastlane is 2.241.1, and
   `bundle check` succeeds against the committed `Gemfile.lock`.
 - CI passes with no signing secrets.
