@@ -440,7 +440,7 @@ private struct ObservationDraft: Identifiable, Equatable {
 
     var kindTitle: String {
         if isBasalGap { return "Basallücke (IE/h)" }
-        switch kind {
+        return switch kind {
         case .basalRate: "Basalrate (IE/h)"
         case .glucose: "Glukose (mmol/l)"
         case .bolus: "Bolus (IE)"
