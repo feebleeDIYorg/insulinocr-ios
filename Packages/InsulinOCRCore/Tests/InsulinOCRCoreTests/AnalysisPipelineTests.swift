@@ -284,6 +284,49 @@ final class AnalysisPipelineTests: XCTestCase {
         XCTAssertEqual(OCREventStemDetector.detect(image: image(outline: false), plotFrame: frame).count, 3)
     }
 
+    func testBolusStemBehindAnEarlierFrontPillIsNotASecondLowerEvent() {
+        let width = 1_000, height = 500
+        var bytes = [UInt8](repeating: 255, count: width * height * 4)
+        func set(_ x: Int, _ y: Int, _ rgb: (UInt8, UInt8, UInt8)) {
+            let i = (y * width + x) * 4
+            bytes[i] = rgb.0; bytes[i + 1] = rgb.1; bytes[i + 2] = rgb.2
+        }
+        func pill(left: Int, right: Int) {
+            let top = 60.0, bottom = 85.0, radius = (bottom - top) / 2, centreY = (top + bottom) / 2
+            for y in 58..<87 {
+                for x in (left - 2)...(right + 2) {
+                    let px = Double(x) + 0.5, py = Double(y) + 0.5
+                    let nearestX = min(max(px, Double(left) + radius), Double(right + 1) - radius)
+                    let distance = ((px - nearestX) * (px - nearestX)
+                        + (py - centreY) * (py - centreY)).squareRoot() - radius
+                    if distance <= 0 { let v: UInt8 = distance >= -2 ? 199 : 255; set(x, y, (v, v, v)) }
+                }
+            }
+        }
+        func lowerStem(_ x: Int) { for y in 85..<130 { for dx in 0..<3 { set(x + dx, y, (0, 0, 0)) } } }
+        func bolus(_ x: Int) {
+            for y in 85..<130 { for dx in 0..<3 { set(x + dx, y, (0, 0, 0)) } }
+            for y in 45..<58 { for dx in 0..<3 { set(x + dx, y, (0, 0, 0)) } }
+            for y in 36..<41 { for dx in -10..<10 { set(x + 1 + dx, y, (25, 143, 255)) } }
+        }
+        // As in a reference screenshot, painted in time order: carbohydrates
+        // at 400, a bolus at 408, carbohydrates at 440 in front of the first
+        // pill, then a bolus at 448 whose stem runs down behind that front pill.
+        pill(left: 360, right: 440); lowerStem(399)
+        bolus(407)
+        pill(left: 400, right: 480); lowerStem(439)
+        bolus(447)
+        let frame = OCRNormalizedRect(x: 0.1, y: 0.2, width: 0.8, height: 0.65)
+        let stems = OCREventStemDetector.detect(
+            image: .init(width: width, height: height, rgba: bytes), plotFrame: frame)
+        let lower = stems.filter { $0.kind == .carbohydrates }.map { Int(($0.stemRect.midX * 1_000).rounded()) }
+        let upper = stems.filter { $0.kind == .bolus }.map { Int(($0.stemRect.midX * 1_000).rounded()) }
+        XCTAssertEqual(upper, [409, 449])
+        // 449 is dropped: a carbohydrate pill of that later bolus would cover
+        // the front pill. 409 stays: a pill of its own could lie beneath.
+        XCTAssertEqual(lower, [401, 409, 441])
+    }
+
     func testNeutralStemKindFollowsItsLabelRow() {
         let width = 1_000, height = 500
         var bytes = [UInt8](repeating: 255, count: width * height * 4)

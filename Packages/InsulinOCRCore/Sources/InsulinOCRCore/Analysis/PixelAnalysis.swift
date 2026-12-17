@@ -670,7 +670,9 @@ enum OCREventStemDetector {
     /// or two minutes away. Its lower part then looks like a second stem under
     /// that pill and would split the label between both. The lower part is
     /// dropped only when the stem already carries its own upper pill and the
-    /// pill outline above is centred on exactly one neighbour instead.
+    /// pill above it provably belongs to a neighbour: its outline is centred
+    /// on exactly one neighbour, or an earlier neighbour's pill is measured
+    /// in front and covers the column.
     static func dropStemsBehindNeighbouringPill(
         _ stems: [OCRDetectedEventStem], image: OCRPixelImage
     ) -> [OCRDetectedEventStem] {
@@ -688,6 +690,17 @@ enum OCREventStemDetector {
                     && abs($0.stemRect.minY - stem.stemRect.minY) < 0.015
                     && abs($0.stemRect.midX - stem.stemRect.midX) * width < 0.045 * height
             }
+            // CamAPS paints later events over earlier ones. A pill measured
+            // in front of its neighbours covering this column belongs to an
+            // earlier stem: a lower pill of this later stem would be painted
+            // over it and hide its right arc. A covering front pill of a later
+            // stem proves nothing, an earlier pill can lie beneath it.
+            let x = stem.stemRect.midX * width
+            if neighbours.contains(where: { owner in
+                guard owner.stemRect.midX < stem.stemRect.midX,
+                      let pill = closedPillPixelRect(above: owner, image: image) else { return false }
+                return Double(pill.x) + 2 < x && x < Double(pill.maxX) - 2
+            }) { return false }
             guard neighbours.count == 1,
                   let center = pillBaseCenterX(above: stem, image: image) else { return true }
             return !(abs(center - neighbours[0].stemRect.midX * width) <= 1.5
