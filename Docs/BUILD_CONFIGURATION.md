@@ -41,7 +41,9 @@ The separate, explicitly approved setup actions can add the app identifiers and
 the two app profiles using the existing certificate. They never create or revoke
 certificates or API keys. See [four-stage delivery](FOUR_STAGE_DELIVERY.md).
 
-Environment approval protects this configuration secret. It does not restrict
+The Environment's deployment-branch restriction (`main`, `dev`) protects this
+configuration secret; the Environment has no required reviewers, so anyone who
+can push to `dev` or `main` can start a delivery. It does not restrict
 organization secrets independently referenced by other workflows. Limit write
 access to trusted maintainers, inspect inherited permissions and protect main.
 Fork pull requests receive no signing credentials. Do not use pull_request_target.
@@ -53,7 +55,7 @@ internal QA build; release notes are optional and default to the delivered
 commit subject. A read-only signing check without upload is **3. Prepare App
 Profiles** in its default `check` mode.
 
-Only the final approved signing step receives credentials. Private identifier
+Only the final signing step receives credentials. Private identifier
 values and derived authentication are masked before any build output, and
 Fastlane runs with its normal public log in this step; secrets are masked by
 GitHub. Actions 1–3 keep their private signing log.

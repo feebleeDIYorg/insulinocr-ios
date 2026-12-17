@@ -39,7 +39,7 @@ version only, never by attaching health data.
 | B2 | CI passes without signing secrets (package, app, integration, UI) | ✅ Passed | `ci` run #55 on `8263bd2` | 2026-11-04 |
 | B3 | Delivery lanes and credential policy tests | ✅ Passed | `delivery-config` job, `Scripts/test_*.rb` | 2026-11-04 |
 | B4 | Read-only Match signing and internal TestFlight upload path | ✅ Passed | `4. Build and TestFlight` run #11 (`qa_upload`) on `8263bd2`; the preceding `qa_distribute` recovery run #10 failed | 2026-11-04 |
-| B5 | Main-only deployment, required review and protected branch checks | ⬜ Open | Repository settings are outside Git; confirm and record here | — |
+| B5 | Deployment-branch restriction (`main`, `dev`) and protected branch checks; required reviewers deliberately off | ⬜ Open | Owner removed required reviewers from `testflight` on 2026-12-17; branch restriction and `main` protection are repository settings outside Git, confirm and record here | 2026-12-17 |
 
 ### Extraction (OCR) accuracy
 
