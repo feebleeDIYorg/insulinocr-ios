@@ -143,6 +143,70 @@ assumption taken from the owner and the screenshots seen so far, not from
 CamAPS documentation; a coloured stem, as in the synthetic fixtures, keeps
 precedence over the row.
 
+Native analysis 1.17.0 detects the capture marker inside a yellow-tinted
+period of the history. CamAPS can tint part of the chart yellow; a marker there
+has light yellow on its left and the tint shows through the grey future panel
+on its right. The detector required neutral colours on both sides, missed the
+marker, and time-anchor alignment could then snap a nearby hour label onto the
+marker instead of its gridline (a screenshot at 23:59 failed with a 1.24 minute
+residual). Both sides now accept the neutral-or-yellow colours already used for
+the future panel; the rule itself stays neutral, and a gridline inside the
+yellow period is still rejected because its right side is light yellow, not
+panel (`testMarkerOnYellowHistoryIsDetectedAndKeepsTimeAnchorOnGridline`,
+`testGridlineInsideYellowHistoryIsNotCaptureMarker`). The colours come from one
+private screenshot and are not validated on a corpus.
+
+Native analysis 1.18.0 fixes the same screenshot on device. CamAPS screenshots
+are Display P3; the analysis draws them into an sRGB buffer, where the yellow
+tint gains red over green. The target-range band left of the marker turns from
+(239,232,206) into (241,232,203), exceeding the neutral `|r − g| ≤ 8`, and 1.17.0
+still missed the marker on device with the identical 1.24 minute residual. The
+1.17.0 test used the raw P3 values and passed. The marker's side colours now
+allow red to lead green by up to 14, and the test fixture uses the sRGB values
+the device sees, including the band. Fixtures for colour thresholds should be
+taken from the converted analysis buffer, not from the file's raw pixels.
+
+Native analysis 1.19.0 addresses one private reference screenshot (16 Dec
+2026, 11.6 visible hours) with five independent fixes:
+
+- **Open glucose circles.** CamAPS draws some readings as open circles. In
+  window mode a reading is a vertical dark cross-section of at least a marker
+  diameter, which a three-pixel ring never has; 17 of 139 readings, including the
+  highest values, were missing. The window mask now fills background that
+  reaches neither the top nor the bottom of the plot and is thinner than a
+  marker in every column, which covers overlapping rings (one shared thin
+  interior) and a ring cut by the capture boundary
+  (`testOverlappingOpenMarkersOnARisingTraceAreObservedInWindowMode`,
+  `testOnlyThinEnclosedBackgroundIsFilled`). Which readings CamAPS draws open
+  is not documented; the circles in that screenshot lie above 10 mmol/l.
+- **Labels cut at the left border.** CamAPS cuts the pill of an event just
+  after the left border of the scrolled chart. A pill showing "5 g" was read
+  as a confirmed 15 g from the sliver of its hidden first digit. A pill
+  estimated to cross either edge is now read only when its outline is
+  measured closed (`testPillCutAtThePlotsLeftBorderIsNeverMeasured`).
+- **Readings boxed past the label crop.** Vision boxes text a pixel or two
+  wider than its ink, so a second pass over a front pill was rejected for
+  touching the crop although the label starts a third of the pill height
+  inside. Readings are now checked against the pill minus its arc zones, a
+  tenth of the height at each end, which is as far as a neighbour's glyphs
+  reach into the rectangle.
+- **Bolus stems behind an earlier front pill.** CamAPS paints later events
+  over earlier ones. When an earlier neighbour's carbohydrate pill is measured
+  in front and covers a bolus stem's column, a carbohydrate pill of that later
+  bolus would have hidden its arc, so the stem's lower part is not a second
+  event (`testBolusStemBehindAnEarlierFrontPillIsNotASecondLowerEvent`). A
+  front pill of a later neighbour proves nothing and the stem stays for review.
+- **Basal zero.** A suspended plateau ends one pixel above the fitted zero
+  where it meets the frame and read as 0.008 U/h. A rate within one pixel of
+  zero is below the chart's resolution and is now zero.
+
+Labels that stay unknown because they are cut or covered show the visible
+rest of their text in the correction card as reading help only
+(`PartialReadingHint`); it is never used as an amount. The pixel rules were
+checked on the decoded file pixels of that one screenshot, not on the
+device's sRGB buffer or a corpus; the Vision-dependent parts were not run
+outside the iOS build.
+
 Known landscape layouts from 1 to 48 hours are supported. Unknown layouts are
 rejected as `unsupportedLayout`. A fully visible event stem with an uncertain
 amount becomes `amountUnknown` and blocks the relevant IOB or COB component.

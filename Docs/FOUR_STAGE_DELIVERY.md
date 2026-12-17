@@ -12,10 +12,13 @@ It does not copy app-specific identifiers, clinical code or unrelated targets.
 | 1. Validate Secrets | Validate configured repository/token, Apple API access, one existing distribution identity and Match decryption, without requiring app profiles | Read only |
 | 2. Add Identifiers | Run validation; find exact app and share identifiers, create missing identifiers and add required capabilities | Read only; Apple identifier/capability additions are possible |
 | 3. Prepare App Profiles | Default `check` verifies existing app profiles. Explicit `prepare_profiles` runs validation and prepares only the app/share App Store profiles with the existing distribution certificate | Writes encrypted app profiles only in explicit setup mode |
-| 4. Build and TestFlight | Require successful CI on the exact `main` or `dev` commit and deliver an internal build. Unchecked `release_gates_confirmed` (default) marks it as experimental QA; checking it requires full acceptance and `main` | Read only |
+| 4. Build and TestFlight | Require successful CI on the exact `main` or `dev` commit and deliver an experimental internal QA build | Read only |
 
-All four actions are manual and protected by `testflight` approval. The three
-setup actions are main-only. **4. Build and TestFlight** also runs from `dev`,
+All four actions are started manually and run in the `testflight` Environment.
+Since 2026-12-17 that Environment has no required reviewers: starting an action
+is the decision to run it. The Environment still restricts deployment branches
+to `main` and `dev`, and action 4 still requires green CI on the exact commit.
+The three setup actions are main-only. **4. Build and TestFlight** also runs from `dev`,
 where it delivers experimental QA builds only.
 They serialize access to the same signing store. Existing organization credentials
 are exposed only to the final operation step; complete logs stay temporary and
@@ -25,7 +28,7 @@ the reference workflows, with a one-minute bound.
 
 ## Sequence
 
-1. Run **1. Validate Secrets** and approve the deployment. This does not build
+1. Run **1. Validate Secrets**. This does not build
    or run UI tests: missing per-app profiles must not prevent checking credentials.
 2. Run **2. Add Identifiers** when identifiers/capabilities need provisioning.
    Existing capability settings are preserved. App Group and CloudKit container
@@ -33,40 +36,22 @@ the reference workflows, with a one-minute bound.
    checks in [the release runbook](RELEASE.md); adding the capability alone does
    not prove those associations or production readiness.
 3. Run **3. Prepare App Profiles** in `check` mode. If profiles are missing,
-   select `prepare_profiles` explicitly and review that deployment. This is an
+   select `prepare_profiles` explicitly; that choice is the review. This is an
    initialization operation, separate from read-only build CI. It can create or
    renew the two app-specific profiles and commit their encrypted files to the
    selected private store, using its existing password and certificate. It must
    not change profiles belonging to other apps.
-4. Run **4. Build and TestFlight**. It has no mode selection and optional notes.
-   With `release_gates_confirmed` unchecked (the default) it delivers an early
-   experimental internal QA build: unfinished acceptance criteria stay open and
-   that limitation is prepended to the TestFlight notes. Without entered notes,
-   the delivered commit subject and short SHA are used. Delivery requires
-   successful CI for the exact delivered commit, existing signing profiles,
-   manual dispatch from the `main` or `dev` workflow and the protected
-   Environment approval. Delivery stays internal and Match stays read-only.
-
-   Select `dev` in the branch menu to deliver an integration build before it
-   is merged. `dev` must contain this workflow, needs its own successful push
-   CI and accepts only the unchecked QA variant; `release_gates_confirmed` is
-   rejected there. Both branches share one App Store Connect build-number
-   sequence. If the `testflight` Environment restricts deployment branches,
-   `dev` has to be allowed in the repository settings.
-
-   If Apple accepted the binary but processing, notes or the internal group
-   assignment fail afterwards, the same run waits until the build is valid and
-   finishes only that build: German test notes, no external beta review or
-   notifications, and the existing internal group. Transient failures are
-   retried. Nothing is signed, archived or uploaded again in that step.
-
-   After the documented release gates actually pass, check
-   `release_gates_confirmed`, enter generic notes and approve that deployment.
-   The confirmation is a human attestation, not a substitute for measured
-   OCR/device/performance acceptance. It must not be used to claim that an early
-   QA build has passed final acceptance. The workflow derives the internal
-   `upload` mode from this checkbox and `qa_upload` otherwise; the dispatch
-   policy rejects any mismatch between that mode and the recorded input.
+4. Run **4. Build and TestFlight** from `main` or `dev`. Its only input is
+   optional release notes; without them the delivered commit subject and short
+   SHA are used. Every build is an experimental internal QA build: that
+   limitation is prepended to the German TestFlight notes, and delivery goes
+   only to the `InsulinOCR Internal` group without external review or
+   notifications. The workflow first requires successful push CI for the exact
+   commit, then runs `fastlane ios beta` with Match read-only. Both branches
+   share one App Store Connect build-number sequence. If the `testflight`
+   Environment restricts deployment branches, `dev` has to be allowed in the
+   repository settings. If an upload fails after Apple accepted the binary,
+   run the workflow again; it uploads a new build with the next number.
    A read-only signing check without upload is action 3 in `check` mode.
 
 No distribution certificate or API key is generated or revoked by this sequence.

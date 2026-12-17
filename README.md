@@ -52,7 +52,7 @@ The `.xcodeproj` is generated and intentionally not committed.
 
 Requirements:
 
-- Xcode 27.1 (`27A9275`)
+- Xcode 27.2 (`27B52`)
 - XcodeGen 2.42.0
 - Ruby 3.4.12
 - Bundler 4.0.20
@@ -115,7 +115,9 @@ read-only mode, increments the build number from App Store Connect, and sends th
 build to `InsulinOCR Internal`.
 
 The protected Environment contains one private build-configuration secret.
-Existing organization credentials are reused only by the approved signing step.
+Existing organization credentials are reused only by the signing step. The
+Environment restricts deployment to `main` and `dev`; it requires no reviewer
+approval, and delivery still waits for green CI on the exact commit.
 See [Private build configuration](Docs/BUILD_CONFIGURATION.md) for the exact
 configuration contract, privacy restrictions, and local delivery instructions.
 See [Release runbook](Docs/RELEASE.md) before creating any TestFlight build.

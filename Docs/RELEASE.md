@@ -18,8 +18,10 @@ two-device check for the current internal evaluation is described below.
 5. Bootstrap signing only through explicitly approved setup operations. Build CI
    must use read-only Match. The separate profile setup action may prepare only
    the two app profiles using the existing certificate; see [four-stage delivery](FOUR_STAGE_DELIVERY.md).
-6. Configure main-only deployment, required review and protected branch checks
-   before any delivery workflow is run.
+6. Restrict the `testflight` Environment's deployment branches to `main` and
+   `dev` and protect `main` before any delivery workflow is run. Required
+   reviewers are not configured (owner decision, 2026-12-17): every action is
+   started manually and action 4 requires green CI on the exact commit.
 
 ## Credentials supplied outside Git
 
@@ -34,7 +36,7 @@ an unrelated existing password works. Supply the private Match URL through INSUL
 [the configuration contract](BUILD_CONFIGURATION.md). Reuse an existing authorized GH_PAT for HTTPS Match access when
 available. No new signing GitHub App is created.
 
-Configure main-only deployment and review protections before delivery. Do not
+Configure the Environment's branch restriction before delivery. Do not
 print secret values or upload private signing artifacts. Match remains read-only
 in build CI. Only an authorized workstation bootstrap or the separately approved
 profile setup action may update the two app profiles; certificate creation and
@@ -49,7 +51,7 @@ Track the current state and evidence of every gate below in
   GitHub-hosted Apple-silicon runner label, not a self-hosted runner
   requirement. The workflow still verifies the exact Xcode version and build
   before executing repository code.
-- Xcode is exactly 27.1 (`27A9275`) and XcodeGen is 2.42.0.
+- Xcode is exactly 27.2 (`27B52`) and XcodeGen is 2.42.0.
 - Ruby is 3.4.12, Bundler is 4.0.20, Fastlane is 2.241.1, and
   `bundle check` succeeds against the committed `Gemfile.lock`.
 - CI passes with no signing secrets.
@@ -75,30 +77,20 @@ Follow the [four-stage setup](FOUR_STAGE_DELIVERY.md) to validate secrets and
 prepare missing app profiles separately. **3. Prepare App Profiles** in `check`
 mode verifies existing signing credentials without uploading.
 
-For early device testing and feedback before full OCR/device/performance
-acceptance, run **4. Build and TestFlight** with `release_gates_confirmed`
-unchecked and approve the protected Environment. Release notes are optional;
+For device testing and feedback, run **4. Build and TestFlight** from `main`
+or `dev`; no Environment approval is required. Release notes are optional;
 without them the delivered commit subject and short SHA are used. The notes
-automatically identify the build as experimental, the outstanding acceptance and
-its restriction to QA rather than therapy decisions. This does not complete the
-product acceptance. No clinical calculation or incomplete-data safeguard changes.
+automatically identify the build as experimental and restricted to QA rather
+than therapy decisions. Delivering a build does not complete product
+acceptance; the gates in [ACCEPTANCE_STATUS.md](ACCEPTANCE_STATUS.md) are
+recorded separately. If an upload fails after App Store Connect accepted the
+binary, run the workflow again; it uploads a new build with the next number.
+Delivery always disables external review and creates German test notes.
 
-If App Store Connect accepted the binary but processing, notes or internal group
-assignment fail afterwards, the same run waits for the build to become valid and
-completes the internal distribution itself, retrying transient failures. No
-separate recovery run or hand-entered build number is needed. If that still
-fails, run the workflow again; it uploads a new build with the next number.
-Delivery always disables external review and creates German test notes, even
-when the first build has no localizations.
+The workflow:
 
-The same experimental QA variant can be dispatched from the `dev` branch to test
-changes before they reach `main`. `dev` never delivers a release-gated build.
-
-After all release gates pass, check `release_gates_confirmed` on `main`, enter
-concise release notes and approve the Environment again. Both variants:
-
-1. verifies the exact Xcode build;
-2. verifies successful package, app, integration and UI CI on the exact delivered commit;
+1. verifies successful package, app, integration and UI CI on the exact delivered commit;
+2. verifies the exact Xcode build;
 3. reads Match with `readonly: true`;
 4. selects the next build number from App Store Connect;
 5. archives and uploads to `InsulinOCR Internal`.

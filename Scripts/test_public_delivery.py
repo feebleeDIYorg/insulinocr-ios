@@ -13,11 +13,13 @@ class PublicDeliveryTests(unittest.TestCase):
         self.assertNotIn('pull_request_target', workflow)
 
     def test_ci_covers_every_delivery_branch(self):
-        from verify_delivery_ci import DELIVERY_BRANCHES
-        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
-        self.assertEqual(workflow.count('branches: [' + ', '.join(DELIVERY_BRANCHES) + ']'), 2)
         policy = (ROOT / 'fastlane/lib/insulinocr_setup_policy.rb').read_text()
-        self.assertIn('DELIVERY_BRANCHES = %w[' + ' '.join(DELIVERY_BRANCHES) + '].freeze', policy)
+        branches = re.search(r'DELIVERY_BRANCHES = %w\[([^\]]+)\]\.freeze', policy).group(1).split()
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+        self.assertEqual(workflow.count('branches: [' + ', '.join(branches) + ']'), 2)
+        upload = (ROOT / '.github/workflows/testflight.yml').read_text()
+        condition = ' || '.join(f"github.ref == 'refs/heads/{branch}'" for branch in branches)
+        self.assertIn(f'if: {condition}\n', upload)
 
     def test_every_action_is_pinned_to_a_commit(self):
         for path in (ROOT / '.github/workflows').glob('*.yml'):
@@ -46,11 +48,13 @@ class PublicDeliveryTests(unittest.TestCase):
         self.assertIn('default: check', setup)
         self.assertIn('prepare_profiles', setup)
         upload = (ROOT / '.github/workflows/testflight.yml').read_text()
-        self.assertIn('Scripts/verify_delivery_ci.py', upload)
-        self.assertIn('release_gates_confirmed:', upload)
-        self.assertIn('default: false', upload)
-        self.assertIn("inputs.release_gates_confirmed && 'upload' || 'qa_upload'", upload)
-        for removed in ('mode:', 'existing_build_number', 'qa_distribute', 'preflight'):
+        # Delivery requires successful push CI for the exact commit, before checkout.
+        self.assertLess(upload.index('gh run list'), upload.index('- name: Checkout'))
+        self.assertIn('--commit "${GITHUB_SHA}"', upload)
+        self.assertIn('--event push', upload)
+        self.assertIn('MATCH_READONLY: "true"', upload)
+        self.assertIn('fastlane ios beta', upload)
+        for removed in ('mode:', 'release_gates_confirmed', 'existing_build_number', 'qa_distribute', 'preflight'):
             self.assertNotIn(removed, upload)
 
     def test_both_targets_share_expanded_runtime_configuration(self):

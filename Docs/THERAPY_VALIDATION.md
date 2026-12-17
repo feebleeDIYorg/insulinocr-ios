@@ -96,6 +96,15 @@ unchanged. Original analysis flags and historical runs are preserved. The legacy
 reducer API without a review window remains conservative. No rate is inferred
 from a gap; new UI drafts contain exact boundaries and an empty amount field.
 
+The correction editor offers every gap as an open data point when it opens,
+in time order among the unreadable amounts: the same count, previous/next
+steps, number-pad key and screenshot crop, the crop placed by the time axis
+(`ScreenshotTimeSpan`). Gaps are found in the window the completeness check
+judges (`BasalReviewWindow`): the activity window, or from the first segment
+when it starts within five minutes of the screenshot's left edge, so a review
+shows exactly the gaps that keep basal IOB unavailable. A gap whose rate is
+left empty is not saved; deleting a segment reopens its interval as a gap.
+
 ## Glucose prediction (experimental)
 
 `GlucosePredictor` extrapolates glucose from insulin and carbohydrates for the

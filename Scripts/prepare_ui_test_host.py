@@ -54,19 +54,59 @@ def select_device(devices, name, version=None, identifier=None):
     return candidates[0][1]
 
 
+def select_runtime(runtimes, version):
+    """The generic iOS runtime of exactly `version`, never a device-specific one.
+
+    Runner images can ship a runtime twice, once per hardware model
+    (iOS-27-2-iPhone19-4). Such a runtime only accepts that model.
+    """
+    expected = "com.apple.CoreSimulator.SimRuntime.iOS-" + "-".join(str(part) for part in version)
+    matches = [runtime for runtime in runtimes
+               if runtime.get("identifier") == expected and runtime.get("isAvailable", True)]
+    if len(matches) != 1:
+        raise RuntimeError("iOS " + ".".join(map(str, version)) + " Simulator runtime is not installed")
+    return matches[0]["identifier"]
+
+
+def select_device_type(device_types, name):
+    matches = [entry for entry in device_types if entry.get("name") == name]
+    if len(matches) != 1:
+        raise RuntimeError("Simulator device type " + repr(name) + " is not available")
+    return matches[0]["identifier"]
+
+
+def create_device(name, version):
+    """A fresh simulator owned by this run, independent of the image's preinstalled ones."""
+    listing = json.loads(subprocess.check_output(
+        ["xcrun", "simctl", "list", "runtimes", "devicetypes", "--json"], text=True))
+    runtime = select_runtime(listing["runtimes"], version)
+    device_type = select_device_type(listing["devicetypes"], name)
+    identifier = subprocess.check_output(
+        ["xcrun", "simctl", "create", "InsulinOCR QA " + name, device_type, runtime], text=True).strip()
+    uuid.UUID(identifier)
+    return {"udid": identifier, "name": name, "state": "Shutdown"}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", default="iPhone 17 Pro")
     parser.add_argument("--os")
     parser.add_argument("--udid")
     parser.add_argument("--derived-data", default="build/DerivedData")
+    parser.add_argument("--create", action="store_true",
+                        help="create a fresh simulator for --device on exactly --os (CI)")
     args = parser.parse_args()
     if args.udid:
         uuid.UUID(args.udid)
     version = tuple(int(part) for part in args.os.split(".")) if args.os else None
-    manifest = json.loads(subprocess.check_output(
-        ["xcrun", "simctl", "list", "devices", "available", "--json"], text=True))
-    device = select_device(manifest["devices"], args.device, version, args.udid)
+    if args.create:
+        if not version or args.udid:
+            parser.error("--create needs --os and excludes --udid")
+        device = create_device(args.device, version)
+    else:
+        manifest = json.loads(subprocess.check_output(
+            ["xcrun", "simctl", "list", "devices", "available", "--json"], text=True))
+        device = select_device(manifest["devices"], args.device, version, args.udid)
     identifier = device["udid"]
     if device["state"] == "Shutdown":
         subprocess.run(["xcrun", "simctl", "boot", identifier], check=True)

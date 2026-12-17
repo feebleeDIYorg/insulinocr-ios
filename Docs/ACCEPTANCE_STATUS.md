@@ -27,7 +27,7 @@ version only, never by attaching health data.
 - **Computation model policy:** `openaps-exponential+loopkit-cob/1.3.0`
 - **Last reviewed:** 2026-11-15
 - **Overall:** experimental internal QA only. Full release acceptance is **not**
-  reached; `release_gates_confirmed` must not be set.
+  reached.
 
 ## Gates
 
@@ -35,11 +35,11 @@ version only, never by attaching health data.
 
 | # | Gate | Status | Evidence | Updated |
 |---|---|---|---|---|
-| B1 | Pinned toolchain (Xcode 27.1 `27A9275`, XcodeGen 2.42.0, Ruby 3.4.12, Bundler 4.0.20, Fastlane 2.241.1) | ✅ Passed | `ci.yml` jobs verify every version before running repository code | 2026-11-04 |
+| B1 | Pinned toolchain (Xcode 27.2 `27B52`, XcodeGen 2.42.0, Ruby 3.4.12, Bundler 4.0.20, Fastlane 2.241.1) | ✅ Passed | `ci.yml` jobs verify every version before running repository code; moved from Xcode 27.1 after the 2026-12-16 runner image | 2026-12-17 |
 | B2 | CI passes without signing secrets (package, app, integration, UI) | ✅ Passed | `ci` run #55 on `8263bd2` | 2026-11-04 |
 | B3 | Delivery lanes and credential policy tests | ✅ Passed | `delivery-config` job, `Scripts/test_*.rb` | 2026-11-04 |
 | B4 | Read-only Match signing and internal TestFlight upload path | ✅ Passed | `4. Build and TestFlight` run #11 (`qa_upload`) on `8263bd2`; the preceding `qa_distribute` recovery run #10 failed | 2026-11-04 |
-| B5 | Main-only deployment, required review and protected branch checks | ⬜ Open | Repository settings are outside Git; confirm and record here | — |
+| B5 | Deployment-branch restriction (`main`, `dev`) and protected branch checks; required reviewers deliberately off | ⬜ Open | Owner removed required reviewers from `testflight` on 2026-12-17; branch restriction and `main` protection are repository settings outside Git, confirm and record here | 2026-12-17 |
 
 ### Extraction (OCR) accuracy
 
@@ -106,5 +106,5 @@ version only, never by attaching health data.
 - Set **Updated** to the date the evidence was produced and refresh the snapshot.
 - A synthetic or Simulator result never upgrades a real-data/device gate to ✅.
 - Deferring a gate requires an explicit note; a deferral never waives another gate.
-- Set `release_gates_confirmed` for an `upload` run only when every applicable
-  row is ✅ (or explicitly out of scope).
+- Claim release acceptance only when every applicable row is ✅ (or explicitly
+  out of scope); TestFlight builds stay experimental QA builds until then.

@@ -1,13 +1,11 @@
 name: 4. Build and TestFlight
 
+# Delivers an experimental internal QA build of the selected main or dev commit
+# to the "InsulinOCR Internal" TestFlight group. Match stays read-only.
+
 on:
   workflow_dispatch:
     inputs:
-      release_gates_confirmed:
-        description: Leave unchecked for an experimental internal QA build (always on dev). Check only on main after the documented device, OCR, math, performance and privacy release gates pass
-        required: true
-        type: boolean
-        default: false
       release_notes:
         description: Optional internal TestFlight notes; defaults to the delivered commit subject
         required: false
@@ -24,7 +22,6 @@ concurrency:
 
 jobs:
   upload:
-    # dev delivers experimental QA builds only; the delivery policy rejects release-gated uploads from it.
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
     runs-on: xcode-27
     timeout-minutes: 90
@@ -33,12 +30,23 @@ jobs:
       CI: "true"
       FASTLANE_OPT_OUT_USAGE: "1"
       FASTLANE_SKIP_UPDATE_CHECK: "1"
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       XCODEGEN_VERSION: 2.42.0
       XCODEGEN_SHA256: a760b4bf97460341316a2c00d8c87b2946c6c2729eb57e9a72abb3ef7bc0ef82
-      SIMULATOR_DEVICE: iPhone 17
-      SIMULATOR_OS: "27.0"
     steps:
+      - name: Require successful CI for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          conclusion="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow ci.yml \
+            --commit "${GITHUB_SHA}" --branch "${GITHUB_REF_NAME}" --event push \
+            --limit 1 --json conclusion --jq '.[0].conclusion // ""')"
+          if [ "${conclusion}" != "success" ]; then
+            echo "::error::CI for ${GITHUB_SHA} on ${GITHUB_REF_NAME} has not passed (${conclusion:-not run})."
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,8 +55,8 @@ jobs:
       - name: Verify Xcode
         run: |
           set -euo pipefail
-          test "$(xcodebuild -version | sed -n '1p')" = "Xcode 27.1"
-          test "$(xcodebuild -version | sed -n '2p')" = "Build version 27A9275"
+          test "$(xcodebuild -version | sed -n '1p')" = "Xcode 27.2"
+          test "$(xcodebuild -version | sed -n '2p')" = "Build version 27B52"
 
       - name: Install pinned XcodeGen
         run: |
@@ -57,15 +65,11 @@ jobs:
           curl --fail --location --retry 3 \
             "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip" \
             --output "${archive}"
-          actual_sha256="$(shasum -a 256 "${archive}" | awk '{print $1}')"
-          test "${actual_sha256}" = "${XCODEGEN_SHA256}"
+          test "$(shasum -a 256 "${archive}" | awk '{print $1}')" = "${XCODEGEN_SHA256}"
           ditto -x -k "${archive}" "${RUNNER_TEMP}/xcodegen"
           binary_path="$(find "${RUNNER_TEMP}/xcodegen" -type f -name xcodegen -print -quit)"
-          test -n "${binary_path}"
-          binary_directory="$(dirname "${binary_path}")"
-          test -f "${binary_directory}/../share/xcodegen/SettingPresets/base.yml"
           chmod 755 "${binary_path}"
-          echo "${binary_directory}" >> "${GITHUB_PATH}"
+          dirname "${binary_path}" >> "${GITHUB_PATH}"
 
       - name: Set up pinned Ruby and gems
         uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
@@ -73,21 +77,6 @@ jobs:
           ruby-version: 3.4.12
           bundler: 4.0.20
           bundler-cache: true
-
-      - name: Verify pinned Ruby dependencies
-        run: |
-          set -euo pipefail
-          test "$(ruby -e 'print RUBY_VERSION')" = "3.4.12"
-          bundle exec ruby -rbundler -e 'abort("Unexpected Bundler #{Bundler::VERSION}") unless Bundler::VERSION == "4.0.20"'
-          test "$(xcodegen --version | awk '{print $2}')" = "${XCODEGEN_VERSION}"
-          bundle check
-          bundle exec ruby -e 'abort unless Gem::Specification.find_by_name("fastlane").version.to_s == "2.241.1"'
-          git diff --exit-code -- Gemfile.lock
-
-      - name: Require successful CI for the exact delivered commit
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 Scripts/verify_delivery_ci.py
 
       - name: Synchronize ephemeral runner clock
         timeout-minutes: 1
@@ -103,7 +92,15 @@ jobs:
           GH_PAT: ${{ secrets.GH_PAT }}
           MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
           MATCH_READONLY: "true"
-          INSULINOCR_DELIVERY_MODE: ${{ inputs.release_gates_confirmed && 'upload' || 'qa_upload' }}
-          INSULINOCR_RELEASE_GATES_CONFIRMED: ${{ inputs.release_gates_confirmed }}
           RELEASE_NOTES: ${{ inputs.release_notes }}
-        run: bundle exec ruby Scripts/run_testflight.rb
+        run: |
+          set -euo pipefail
+          # The private identifiers are single fields of a JSON secret and are not
+          # masked by GitHub on their own. Mask them before any build output.
+          bundle exec ruby -r ./fastlane/lib/insulinocr_build_configuration -e '
+            InsulinOCRBuildConfiguration.parse(ENV.fetch("INSULINOCR_BUILD_CONFIG"), ENV.fetch("TEAMID"))
+              .each_value { |value| puts "::add-mask::#{value}" }'
+          auth="$(printf 'x-access-token:%s' "${GH_PAT}" | base64 | tr -d '\n')"
+          echo "::add-mask::${auth}"
+          export MATCH_GIT_BASIC_AUTHORIZATION="${auth}"
+          bundle exec fastlane ios beta
