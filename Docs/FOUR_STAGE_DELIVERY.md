@@ -14,8 +14,11 @@ It does not copy app-specific identifiers, clinical code or unrelated targets.
 | 3. Prepare App Profiles | Default `check` verifies existing app profiles. Explicit `prepare_profiles` runs validation and prepares only the app/share App Store profiles with the existing distribution certificate | Writes encrypted app profiles only in explicit setup mode |
 | 4. Build and TestFlight | Require successful CI on the exact `main` or `dev` commit and deliver an experimental internal QA build | Read only |
 
-All four actions are manual and protected by `testflight` approval. The three
-setup actions are main-only. **4. Build and TestFlight** also runs from `dev`,
+All four actions are started manually and run in the `testflight` Environment.
+Since 2026-12-17 that Environment has no required reviewers: starting an action
+is the decision to run it. The Environment still restricts deployment branches
+to `main` and `dev`, and action 4 still requires green CI on the exact commit.
+The three setup actions are main-only. **4. Build and TestFlight** also runs from `dev`,
 where it delivers experimental QA builds only.
 They serialize access to the same signing store. Existing organization credentials
 are exposed only to the final operation step; complete logs stay temporary and
@@ -25,7 +28,7 @@ the reference workflows, with a one-minute bound.
 
 ## Sequence
 
-1. Run **1. Validate Secrets** and approve the deployment. This does not build
+1. Run **1. Validate Secrets**. This does not build
    or run UI tests: missing per-app profiles must not prevent checking credentials.
 2. Run **2. Add Identifiers** when identifiers/capabilities need provisioning.
    Existing capability settings are preserved. App Group and CloudKit container
@@ -33,7 +36,7 @@ the reference workflows, with a one-minute bound.
    checks in [the release runbook](RELEASE.md); adding the capability alone does
    not prove those associations or production readiness.
 3. Run **3. Prepare App Profiles** in `check` mode. If profiles are missing,
-   select `prepare_profiles` explicitly and review that deployment. This is an
+   select `prepare_profiles` explicitly; that choice is the review. This is an
    initialization operation, separate from read-only build CI. It can create or
    renew the two app-specific profiles and commit their encrypted files to the
    selected private store, using its existing password and certificate. It must
