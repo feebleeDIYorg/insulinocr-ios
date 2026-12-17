@@ -1107,8 +1107,15 @@ enum OCRBasalPathExtractor {
             let rawRate = rateCalibration?.value(at: normalizedY)
             // A fitted zero ordinate can round a few ulps below zero. Do not
             // turn numerical noise into an unknown basal amount, or accept a
-            // materially negative calibration result.
-            let rate = rawRate.flatMap { (-1e-9...20).contains($0) ? max(0, $0) : nil }
+            // materially negative calibration result. A suspended plateau can
+            // end one pixel above the fitted zero where it meets the frame;
+            // a rate within one pixel of zero is below the chart's resolution
+            // and is zero.
+            let ratePerPixel = abs(rateCalibration?.slope ?? 0) / Double(image.height)
+            let rate = rawRate.flatMap { value -> Double? in
+                guard (-1e-9...20).contains(value) else { return nil }
+                return value <= ratePerPixel * (1 + 1e-6) ? 0 : value
+            }
             return OCRBasalStep(
                 startDate: startDate,
                 endDate: endDate,

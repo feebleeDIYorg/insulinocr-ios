@@ -14,6 +14,25 @@ final class AnalysisPipelineTests: XCTestCase {
         }
         let time = OCRAxisCalibration(kind: .time, source: .multipleOCRAnchors,
             slope: 60, intercept: 0, maximumResidual: 0, anchors: [])
+        // One pixel is 0.1 U/h here: a plateau one pixel above zero is zero,
+        // two pixels above is a rate.
+        for (rows, expected) in [(80...87, 0.0), (80...86, 0.2)] {
+            var raised = [UInt8](repeating: 255, count: width * height * 4)
+            for x in 0..<width {
+                for y in rows {
+                    let index = (y * width + x) * 4
+                    raised[index] = 10; raised[index + 1] = 80; raised[index + 2] = 220
+                }
+            }
+            let result = OCRBasalPathExtractor.extract(
+                image: .init(width: width, height: height, rgba: raised),
+                plotFrame: .init(x: 0, y: 0, width: 1, height: 1), excludedRects: [],
+                timeline: .init(calibration: time, referenceX: 1,
+                    referenceDate: Date(timeIntervalSince1970: 10_000)),
+                rateCalibration: OCRAxisCalibration(kind: .basalRate, source: .numericAxisAnchors,
+                    slope: -10, intercept: 8.8, maximumResidual: 0, anchors: []))
+            XCTAssertEqual(try XCTUnwrap(result.steps.first?.rateUnitsPerHour), expected, accuracy: 1e-9)
+        }
         for offset in [5e-15, 0.01] {
             let calibration = OCRAxisCalibration(kind: .basalRate, source: .numericAxisAnchors,
                 slope: -10, intercept: 8.8 - offset, maximumResidual: 0, anchors: [])
