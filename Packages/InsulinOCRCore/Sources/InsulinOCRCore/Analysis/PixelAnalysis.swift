@@ -97,6 +97,64 @@ struct OCRBinaryMask: Sendable, Equatable {
         }
     }
 
+    /// The same mask with every background region set that reaches neither
+    /// the top nor the bottom edge and whose vertical cross-sections are all
+    /// shorter than `maximumThickness`. A ring then reads like a filled disc
+    /// of the same outline. Overlapping rings share one long interior, which
+    /// is still that thin; a ring cut by a side edge (the plot border, the
+    /// capture boundary) is still closed above and below. A larger enclosed
+    /// area stays background.
+    func fillingEnclosedHoles(maximumThickness: Int) -> OCRBinaryMask {
+        var reached = [UInt8](repeating: 0, count: values.count)
+        var queue: [Int] = []
+        func seed(_ x: Int, _ y: Int) {
+            let index = y * width + x
+            guard values[index] == 0, reached[index] == 0 else { return }
+            reached[index] = 1
+            queue.append(index)
+        }
+        // Open background reaches the top or bottom of the crop. A ring cut
+        // by a side edge (the plot's left border, the capture boundary) is
+        // still enclosed above and below and counts as a hole.
+        for x in 0..<width { seed(x, 0); seed(x, height - 1) }
+        // Background connects only through edges: a ring closed by diagonal
+        // steps still encloses its interior.
+        func flood(_ queue: inout [Int], visit: (Int) -> Void) {
+            var cursor = 0
+            while cursor < queue.count {
+                let index = queue[cursor]
+                cursor += 1
+                visit(index)
+                let x = index % width, y = index / width
+                for (nextX, nextY) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+                    where nextX >= 0 && nextX < width && nextY >= 0 && nextY < height {
+                    let next = nextY * width + nextX
+                    guard values[next] == 0, reached[next] == 0 else { continue }
+                    reached[next] = 1
+                    queue.append(next)
+                }
+            }
+        }
+        flood(&queue) { _ in }
+        var result = self
+        for start in values.indices where values[start] == 0 && reached[start] == 0 {
+            reached[start] = 1
+            var hole = [start]
+            flood(&hole) { _ in }
+            // Column-major order makes every vertical run contiguous.
+            let ordered = hole.sorted { ($0 % width, $0 / width) < ($1 % width, $1 / width) }
+            var run = 0, thin = true
+            for (offset, index) in ordered.enumerated() {
+                let previous = offset > 0 ? ordered[offset - 1] : nil
+                run = previous == index - width ? run + 1 : 1
+                if run >= maximumThickness { thin = false; break }
+            }
+            guard thin else { continue }
+            for index in hole { result.values[index] = 1 }
+        }
+        return result
+    }
+
     mutating func clear(rect: OCRPixelRect) {
         let startX = max(0, rect.x)
         let endX = min(width, rect.maxX)
@@ -1224,10 +1282,15 @@ enum OCRGlucoseExtractor {
         calibration: OCRAxisCalibration?, visibleMinutes: Double,
         isolatedCenters: [Double]
     ) -> OCRGlucoseExtraction {
-        let mask = darkMask(image: image, crop: crop, excludedRects: excludedRects)
         let count = max(1, Int((visibleMinutes / 5).rounded()))
         let minimumDiameter = max(3, image.height / 100)
         let maximumDiameter = max(minimumDiameter, image.height / 20)
+        // CamAPS draws some readings as open circles. Their ring is thinner
+        // than any marker diameter, so a cross-section only exists once the
+        // enclosed interior counts as marker ink. A gap between markers is
+        // never enclosed and is never filled.
+        let mask = darkMask(image: image, crop: crop, excludedRects: excludedRects)
+            .fillingEnclosedHoles(maximumThickness: maximumDiameter)
         var samples: [OCRGlucoseSample] = []
         for bin in 0..<count {
             let start = Int(Double(bin) * Double(crop.width) / Double(count))

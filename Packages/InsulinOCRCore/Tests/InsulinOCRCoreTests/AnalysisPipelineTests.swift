@@ -96,6 +96,73 @@ final class AnalysisPipelineTests: XCTestCase {
         XCTAssertTrue(result.samples.allSatisfy { abs(($0.mmolPerLiter ?? 0) - 10) < 1e-9 })
     }
 
+    func testOverlappingOpenMarkersOnARisingTraceAreObservedInWindowMode() {
+        // Five-minute spacing below the filled-marker diameter forces window
+        // mode. Readings 10-19 are open rings that overlap each other and the
+        // filled trace while it rises; the last ring is cut by the right edge.
+        let width = 600, height = 1_200
+        var pixels = [UInt8](repeating: 255, count: width * height * 4)
+        let spacing = 12, radius = 11
+        let count = width / spacing
+        for index in 0..<count {
+            let centerX = 6 + index * spacing
+            let centerY = 700 - index * 6
+            let open = (10...19).contains(index) || index == count - 1
+            for y in (centerY - radius)...(centerY + radius) {
+                for x in (centerX - radius)...(centerX + radius) where (0..<width).contains(x) {
+                    let squared = (x - centerX) * (x - centerX) + (y - centerY) * (y - centerY)
+                    guard squared <= radius * radius, !open || squared >= (radius - 3) * (radius - 3) else { continue }
+                    for channel in 0..<3 { pixels[(y * width + x) * 4 + channel] = 0 }
+                }
+            }
+        }
+        // Open rings drawn after the filled trace keep their white interior.
+        for index in 0..<count where (10...19).contains(index) || index == count - 1 {
+            let centerX = 6 + index * spacing, centerY = 700 - index * 6
+            for y in (centerY - radius + 4)...(centerY + radius - 4) {
+                for x in (centerX - radius + 4)...(centerX + radius - 4) where (0..<width).contains(x) {
+                    let squared = (x - centerX) * (x - centerX) + (y - centerY) * (y - centerY)
+                    if squared < (radius - 3) * (radius - 3) {
+                        for channel in 0..<3 { pixels[(y * width + x) * 4 + channel] = 255 }
+                    }
+                }
+            }
+        }
+        let minutes = Double(count * 5)
+        let time = OCRAxisCalibration(kind: .time, source: .multipleOCRAnchors,
+            slope: minutes, intercept: 0, maximumResidual: 0, anchors: [])
+        let glucose = OCRAxisCalibration(kind: .glucose, source: .numericAxisAnchors,
+            slope: -20, intercept: 20, maximumResidual: 0, anchors: [])
+        let result = OCRGlucoseExtractor.extract(
+            image: .init(width: width, height: height, rgba: pixels),
+            plotFrame: .init(x: 0, y: 0, width: 1, height: 1), excludedRects: [],
+            timeline: .init(calibration: time, referenceX: 1, referenceDate: Date(timeIntervalSince1970: 100_000)),
+            glucoseCalibration: glucose, visibleMinutes: minutes)
+        XCTAssertEqual(result.mode, "local-window-centers")
+        XCTAssertEqual(result.samples.count, count)
+        for (index, sample) in result.samples.enumerated() {
+            let expected = 20 - 20 * Double(700 - index * 6) / Double(height)
+            XCTAssertEqual(sample.mmolPerLiter ?? 0, expected, accuracy: 0.12, "reading \(index)")
+        }
+    }
+
+    func testOnlyThinEnclosedBackgroundIsFilled() {
+        var mask = OCRBinaryMask(width: 60, height: 60)
+        // A ring with a 6-pixel interior and a box with a 30-pixel interior.
+        for x in 2...10 { mask[x, 2] = true; mask[x, 10] = true }
+        for y in 2...10 { mask[2, y] = true; mask[10, y] = true }
+        for x in 20...55 { mask[x, 15] = true; mask[x, 50] = true }
+        for y in 15...50 { mask[20, y] = true; mask[55, y] = true }
+        // An arc open to the right edge, closed above and below.
+        for x in 50..<60 { mask[x, 3] = true; mask[x, 9] = true }
+        for y in 3...9 { mask[50, y] = true }
+        let filled = mask.fillingEnclosedHoles(maximumThickness: 12)
+        XCTAssertTrue(filled[6, 6])
+        XCTAssertTrue(filled[57, 6])
+        XCTAssertFalse(filled[37, 32])
+        XCTAssertFalse(filled[15, 30])
+    }
+
     func testHollowGlucoseMarkerUsesFullCircleCentre() {
         let width = 1_000, height = 1_000
         var pixels = [UInt8](repeating: 255, count: width * height * 4)
