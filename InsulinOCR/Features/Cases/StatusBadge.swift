@@ -13,7 +13,7 @@ struct StatusBadge: View {
     }
 }
 
-private extension StoredCaseStatus {
+extension StoredCaseStatus {
     var title: LocalizedStringResource {
         switch self {
         case .queued: "Wartet auf Analyse"

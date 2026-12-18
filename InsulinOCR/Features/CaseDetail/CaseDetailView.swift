@@ -24,6 +24,8 @@ struct CaseDetailView: View {
             .padding()
         }
         .navigationTitle(record.title)
+        // The header shows the full capture time; a large title would repeat it.
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar { detailToolbar }
         .task(id: record.activeComputationRunID) { loadPresentation() }
         .task(id: record.activeAnalysisRunID) { loadAnalysisAvailability() }
@@ -56,41 +58,58 @@ struct CaseDetailView: View {
     }
 
     private var caseHeader: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Aufnahmezeitpunkt")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(record.captureTime, format: .dateTime.day().month().year().hour().minute())
-                        .font(.title3.monospacedDigit().weight(.semibold))
-                }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(record.captureTime, format: .dateTime.day().month().year().hour().minute())
+                    .font(.title3.monospacedDigit().weight(.semibold))
                 Spacer()
                 StatusBadge(status: record.status)
             }
-            Text(captureTimeExplanation)
-                .font(.footnote)
-                .foregroundStyle(record.captureTimeSource == .importTime ? Color.orange : Color.secondary)
-                .accessibilityIdentifier("case.captureTimeSource")
-            Button("Aufnahmezeit prüfen", systemImage: "calendar.badge.clock") {
-                presentedSheet = .captureTime
-            }
-            .disabled(record.status == .analyzing)
-            .accessibilityIdentifier("case.captureTimeReview")
-            if let reason = record.reviewReason {
-                Label(reason, systemImage: "exclamationmark.triangle.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(.orange)
-                Text("Der Case ist gespeichert. Gesperrt bleiben nur Werte, deren Daten noch unvollständig sind. Prüfe zuerst den Aufnahmezeitpunkt und die Zeitbeschriftungen. Bei fehlenden Basalabschnitten braucht die App einen vollständig sichtbaren Verlauf; eine nicht erkannte Menge lässt sich in „Korrigieren“ prüfen.")
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Label(captureTimeSourceShort, systemImage: record.captureTimeSource == .importTime
+                      ? "exclamationmark.triangle.fill" : "clock")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(record.captureTimeSource == .importTime ? Color.orange : Color.secondary)
+                    .accessibilityLabel(Text(captureTimeExplanation))
+                    .accessibilityIdentifier("case.captureTimeSource")
+                Spacer(minLength: 4)
+                Button("Ändern") {
+                    presentedSheet = .captureTime
+                }
+                .font(.footnote.weight(.semibold))
+                .disabled(record.status == .analyzing)
+                .accessibilityLabel(Text("Aufnahmezeit prüfen"))
+                .accessibilityIdentifier("case.captureTimeReview")
             }
-            Text("Der Case bleibt auf diesen Zeitpunkt eingefroren. Späteres Öffnen verändert IOB und COB nicht.")
+            if let reason = record.reviewReason {
+                ReviewBanner(reason: reason, canCorrect: canCorrectAnalysis && record.status != .analyzing) {
+                    presentedSheet = .correction
+                }
+            }
+            DisclosureGroup("Was bedeutet das?") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(captureTimeExplanation)
+                    if record.reviewReason != nil {
+                        Text("Der Case ist gespeichert. Gesperrt bleiben nur Werte, deren Daten noch unvollständig sind. Prüfe zuerst den Aufnahmezeitpunkt und die Zeitbeschriftungen. Bei fehlenden Basalabschnitten braucht die App einen vollständig sichtbaren Verlauf; eine nicht erkannte Menge lässt sich in „Korrigieren“ prüfen.")
+                    }
+                    Text("Der Case bleibt auf diesen Zeitpunkt eingefroren. Späteres Öffnen verändert IOB und COB nicht.")
+                }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 6)
+            }
+            .font(.footnote)
         }
-        .padding()
-        .background(.thinMaterial, in: .rect(cornerRadius: 16))
+    }
+
+    private var captureTimeSourceShort: LocalizedStringResource {
+        switch record.captureTimeSource {
+        case .imageMetadata: "Zeit aus Bildmetadaten"
+        case .fileMetadata: "Zeit aus Dateimetadaten"
+        case .importTime: "Aufnahmezeit unbekannt – Importzeit"
+        case .userCorrection: "Zeit von dir bestätigt"
+        }
     }
 
     private var captureTimeExplanation: String {
@@ -109,12 +128,19 @@ struct CaseDetailView: View {
         // the run that set the case status, not to a superseded or failed one.
         let values = presentationMatchesStatus ? presentation?.metrics : nil
         let reasons = presentation?.metricUnavailableReasons
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 12)], spacing: 12) {
-            MetricCard(title: "Basal IOB", value: values?.basalIOB, unit: "IE", tint: .blue, unavailableReason: values?.basalIOB == nil ? (reasons?.basalIOB ?? fallback) : nil)
-            MetricCard(title: "Bolus IOB", value: values?.bolusIOB, unit: "IE", tint: .indigo, unavailableReason: values?.bolusIOB == nil ? (reasons?.bolusIOB ?? fallback) : nil)
-            MetricCard(title: "Gesamt IOB", value: values?.totalIOB, unit: "IE", tint: .purple, unavailableReason: values?.totalIOB == nil ? (reasons?.totalIOB ?? fallback) : nil)
-            MetricCard(title: "Aktive KH", value: values?.activeCarbohydrates, unit: "g", tint: .orange, unavailableReason: values?.activeCarbohydrates == nil ? (reasons?.activeCarbohydrates ?? fallback) : nil)
+        func metric(_ title: LocalizedStringResource, _ value: Double?, _ reason: String?,
+                    unit: String, digits: Int, tint: Color) -> MetricValue {
+            MetricValue(title: title, value: value, unit: unit, fractionDigits: digits, tint: tint,
+                        unavailableReason: value == nil ? (reason ?? fallback) : nil)
         }
+        return MetricSummaryCard(
+            total: metric("Gesamt IOB", values?.totalIOB, reasons?.totalIOB, unit: "IE", digits: 2, tint: .purple),
+            basal: metric("Basal IOB", values?.basalIOB, reasons?.basalIOB, unit: "IE", digits: 2, tint: .blue),
+            bolus: metric("Bolus IOB", values?.bolusIOB, reasons?.bolusIOB, unit: "IE", digits: 2, tint: .indigo),
+            // Whole grams: the screenshot carries no finer carbohydrate amounts.
+            carbohydrates: metric("Aktive KH", values?.activeCarbohydrates, reasons?.activeCarbohydrates,
+                                  unit: "g", digits: 0, tint: .orange)
+        )
     }
 
     private var presentationMatchesStatus: Bool {
@@ -147,26 +173,31 @@ struct CaseDetailView: View {
     }
 
     private var provenanceFooter: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            if record.activeCorrectionRevisionID != nil {
-                Label("Manuelle Therapiekorrekturen sind gespeichert.", systemImage: "pencil.circle")
-            }
-            Text("Case-ID \(record.id.uuidString)")
-            Text("Referenzzeit \((presentation?.referenceTime ?? record.captureTime).ISO8601Format())")
+        VStack(alignment: .leading, spacing: 10) {
             Text("Experimentelle Schätzung – keine Dosierungsempfehlung")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            DisclosureGroup("Technische Details") {
+                VStack(alignment: .leading, spacing: 5) {
+                    if record.activeCorrectionRevisionID != nil {
+                        Label("Manuelle Therapiekorrekturen sind gespeichert.", systemImage: "pencil.circle")
+                    }
+                    Text("Case-ID \(record.id.uuidString)")
+                    Text("Referenzzeit \((presentation?.referenceTime ?? record.captureTime).ISO8601Format())")
+                }
+                .font(.caption2.monospaced())
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 6)
+            }
+            .font(.footnote)
         }
-        .font(.caption2.monospaced())
-        .foregroundStyle(.secondary)
-        .textSelection(.enabled)
     }
 
     @ToolbarContentBuilder
     private var detailToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
-            Button("Aufnahmezeit bearbeiten", systemImage: "calendar.badge.clock") {
-                presentedSheet = .captureTime
-            }
-            .disabled(record.status == .analyzing)
             Button("Korrigieren", systemImage: "scope") {
                 presentedSheet = .correction
             }
@@ -176,6 +207,10 @@ struct CaseDetailView: View {
             }
             .disabled(presentation?.isComplete != true || record.status != .complete)
             Menu("Weitere Aktionen", systemImage: "ellipsis.circle") {
+                Button("Aufnahmezeit bearbeiten", systemImage: "calendar.badge.clock") {
+                    presentedSheet = .captureTime
+                }
+                .disabled(record.status == .analyzing)
                 Button("Screenshot erneut analysieren", systemImage: "viewfinder") {
                     Task { await appModel.reanalyzeCase(caseID: record.id) }
                 }
@@ -223,6 +258,39 @@ struct CaseDetailView: View {
         } catch {
             exportError = error.localizedDescription
         }
+    }
+}
+
+/// Open review work, with the way to resolve it, ahead of the numbers.
+private struct ReviewBanner: View {
+    let reason: String
+    let canCorrect: Bool
+    let correct: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.title3)
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(reason)
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                if canCorrect {
+                    Button("Erkennung prüfen", action: correct)
+                        .font(.subheadline.weight(.semibold))
+                        .buttonStyle(.bordered)
+                        .tint(.orange)
+                        .accessibilityIdentifier("case.reviewBanner.correct")
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.12), in: .rect(cornerRadius: 12))
+        .accessibilityElement(children: .contain)
     }
 }
 

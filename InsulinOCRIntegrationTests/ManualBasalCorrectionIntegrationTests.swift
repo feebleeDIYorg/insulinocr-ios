@@ -45,6 +45,9 @@ import ZIPFoundation
         XCTAssertNil(partialMetrics.totalIOB)
         XCTAssertEqual(partialMetrics.bolusIOB, 0)
         XCTAssertEqual(partialMetrics.activeCarbohydrates, 0)
+        // The list mirrors the same withholding and shows nothing for an incomplete case.
+        XCTAssertNil(record.summaryTotalIOB)
+        XCTAssertFalse(record.hasCurrentListSummary)
         let full = entry(id: partial.id, start: capture.addingTimeInterval(-480), end: capture)
         let confirmed = CorrectionRevision(caseID: record.id, analysisRunID: raw.id, parentRevisionID: revision.id,
             operations: [.update(targetID: partial.id, replacement: full)])
@@ -53,6 +56,9 @@ import ZIPFoundation
         XCTAssertTrue(completed.presentation.isComplete)
         XCTAssertEqual(record.status, .complete)
         XCTAssertNotNil(completed.presentation.metrics.totalIOB)
+        XCTAssertTrue(record.hasCurrentListSummary)
+        XCTAssertEqual(record.summaryComputationRunID, completed.run.id)
+        XCTAssertEqual(record.summaryTotalIOB, completed.presentation.metrics.totalIOB)
         XCTAssertEqual(completed.run.referenceDate, capture)
         XCTAssertFalse(completed.effectiveData.unresolvedIssues.contains(.incompleteBasalPath))
         XCTAssertEqual(try XCTUnwrap(library.analysisRuns(caseID: record.id).first).encodedPayload, rawBytes)
