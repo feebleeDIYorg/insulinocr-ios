@@ -30,6 +30,8 @@ final class CaseLibraryStore {
     private var changeObserver: ((UUID) -> Void)?
 
     private(set) var cases: [CaseEntity] = []
+    /// Same records as `cases`, keyed for constant-time lookup from views.
+    @ObservationIgnored private var index: [UUID: CaseEntity] = [:]
     private(set) var isRefreshing = false
     private(set) var lastErrorMessage: String?
     var selectedCaseID: UUID?
@@ -39,6 +41,7 @@ final class CaseLibraryStore {
         self.modelContext.autosaveEnabled = false
         self.fileStore = fileStore
         refresh()
+        backfillListSummaries()
     }
 
     func setChangeObserver(_ observer: ((UUID) -> Void)?) {
@@ -49,13 +52,17 @@ final class CaseLibraryStore {
         isRefreshing = true
         defer { isRefreshing = false }
         do {
+            // Tombstones are filtered in the store, not in memory.
             let descriptor = FetchDescriptor<CaseEntity>(
+                predicate: #Predicate { $0.isDeletedTombstone == false },
                 sortBy: [
                     SortDescriptor(\.captureTime, order: .reverse),
                     SortDescriptor(\.createdAt, order: .reverse)
                 ]
             )
-            cases = try modelContext.fetch(descriptor).filter { !$0.isDeletedTombstone }
+            let fetched = try modelContext.fetch(descriptor)
+            cases = fetched
+            index = Dictionary(fetched.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             lastErrorMessage = nil
         } catch {
             lastErrorMessage = error.localizedDescription
@@ -63,12 +70,15 @@ final class CaseLibraryStore {
     }
 
     func caseRecord(id: UUID) -> CaseEntity? {
-        cases.first { $0.id == id }
+        index[id]
     }
 
     func ingest(_ queuedImport: QueuedImport) async throws -> CaseImportResult {
-        if let duplicate = try screenshotAssets().first(where: { $0.sha256 == queuedImport.manifest.sha256 }),
-           let existingCase = cases.first(where: { $0.id == duplicate.caseID }) {
+        let checksum = queuedImport.manifest.sha256
+        var duplicateLookup = FetchDescriptor<ScreenshotAssetEntity>(predicate: #Predicate { $0.sha256 == checksum })
+        duplicateLookup.fetchLimit = 1
+        if let duplicate = try modelContext.fetch(duplicateLookup).first,
+           let existingCase = caseRecord(id: duplicate.caseID) {
             return CaseImportResult(caseID: existingCase.id, wasDuplicate: true)
         }
 
@@ -134,7 +144,9 @@ final class CaseLibraryStore {
     }
 
     func screenshotAsset(caseID: UUID) throws -> ScreenshotAssetEntity? {
-        try screenshotAssets().first { $0.caseID == caseID }
+        var descriptor = FetchDescriptor<ScreenshotAssetEntity>(predicate: #Predicate { $0.caseID == caseID })
+        descriptor.fetchLimit = 1
+        return try modelContext.fetch(descriptor).first
     }
 
     func screenshotData(caseID: UUID) async throws -> Data {
@@ -168,7 +180,9 @@ final class CaseLibraryStore {
         asset.relativeDiagnosticPath = stored.relativePath
         record.updatedAt = .now
         try modelContext.save()
-        refresh()
+        // Records in `cases` are live model objects: views observe the
+        // changed properties directly. A full refetch is only needed when the
+        // set of cases or their capture-time order changes.
         changeObserver?(caseID)
         return stored
     }
@@ -189,7 +203,6 @@ final class CaseLibraryStore {
         record.status = status
         record.reviewReason = reason
         try modelContext.save()
-        refresh()
         changeObserver?(caseID)
     }
 
@@ -222,7 +235,6 @@ final class CaseLibraryStore {
             record.status = status
         }
         try modelContext.save()
-        refresh()
         changeObserver?(caseID)
     }
 
@@ -252,9 +264,9 @@ final class CaseLibraryStore {
         if let record = caseRecord(id: caseID) {
             record.activeComputationRunID = runID
             record.updatedAt = .now
+            setListSummary(of: record, runID: runID, encodedPayload: encoded)
         }
         try modelContext.save()
-        refresh()
         changeObserver?(caseID)
     }
 
@@ -287,7 +299,6 @@ final class CaseLibraryStore {
             }
         }
         try modelContext.save()
-        refresh()
         changeObserver?(caseID)
     }
 
@@ -317,28 +328,34 @@ final class CaseLibraryStore {
         changeObserver?(caseID)
     }
 
+    // Each lookup is filtered by the store. Loading every run of every case
+    // and filtering in memory grew with the whole library on each detail open.
     func analysisRuns(caseID: UUID) throws -> [AnalysisRunEntity] {
-        try modelContext.fetch(
-            FetchDescriptor<AnalysisRunEntity>(sortBy: [SortDescriptor(\.createdAt)])
-        ).filter { $0.caseID == caseID }
+        try modelContext.fetch(FetchDescriptor<AnalysisRunEntity>(
+            predicate: #Predicate { $0.caseID == caseID },
+            sortBy: [SortDescriptor(\.createdAt)]
+        ))
     }
 
     func computationRuns(caseID: UUID) throws -> [ComputationRunEntity] {
-        try modelContext.fetch(
-            FetchDescriptor<ComputationRunEntity>(sortBy: [SortDescriptor(\.createdAt)])
-        ).filter { $0.caseID == caseID }
+        try modelContext.fetch(FetchDescriptor<ComputationRunEntity>(
+            predicate: #Predicate { $0.caseID == caseID },
+            sortBy: [SortDescriptor(\.createdAt)]
+        ))
     }
 
     func correctionRevisions(caseID: UUID) throws -> [CorrectionRevisionEntity] {
-        try modelContext.fetch(
-            FetchDescriptor<CorrectionRevisionEntity>(sortBy: [SortDescriptor(\.createdAt)])
-        ).filter { $0.caseID == caseID }
+        try modelContext.fetch(FetchDescriptor<CorrectionRevisionEntity>(
+            predicate: #Predicate { $0.caseID == caseID },
+            sortBy: [SortDescriptor(\.createdAt)]
+        ))
     }
 
     func simulations(caseID: UUID) throws -> [SimulationScenarioEntity] {
-        try modelContext.fetch(
-            FetchDescriptor<SimulationScenarioEntity>(sortBy: [SortDescriptor(\.createdAt)])
-        ).filter { $0.caseID == caseID }
+        try modelContext.fetch(FetchDescriptor<SimulationScenarioEntity>(
+            predicate: #Predicate { $0.caseID == caseID },
+            sortBy: [SortDescriptor(\.createdAt)]
+        ))
     }
 
     func allCaseIDs() throws -> [UUID] {
@@ -557,6 +574,7 @@ final class CaseLibraryStore {
         try mergeCorrectionRevisions(merged.correctionRevisions, caseID: merged.caseID)
         try mergeComputationRuns(merged.computationRuns, caseID: merged.caseID)
         try mergeSimulations(merged.simulations, caseID: merged.caseID)
+        _ = refreshListSummaryIfNeeded(record)
         try modelContext.save()
         refresh()
     }
@@ -575,12 +593,45 @@ final class CaseLibraryStore {
         record.activeComputationRunID = nil
     }
 
-    private func screenshotAssets() throws -> [ScreenshotAssetEntity] {
-        try modelContext.fetch(FetchDescriptor<ScreenshotAssetEntity>())
+    /// Includes tombstones, unlike `caseRecord(id:)`.
+    private func persistentCaseRecord(id: UUID) throws -> CaseEntity? {
+        var descriptor = FetchDescriptor<CaseEntity>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try modelContext.fetch(descriptor).first
     }
 
-    private func persistentCaseRecord(id: UUID) throws -> CaseEntity? {
-        try modelContext.fetch(FetchDescriptor<CaseEntity>()).first { $0.id == id }
+    // MARK: List summary
+
+    /// Mirrors the released list values of a computation run onto its case.
+    /// Withheld categories stay nil, exactly as in the run's presentation.
+    private func setListSummary(of record: CaseEntity, runID: UUID, encodedPayload: Data) {
+        let presentation = try? JSONDecoder.insulinOCR
+            .decode(StoredComputationEnvelope.self, from: encodedPayload)
+            .presentation
+        record.summaryComputationRunID = runID
+        record.summaryTotalIOB = presentation?.metrics.totalIOB
+        record.summaryActiveCarbohydrates = presentation?.metrics.activeCarbohydrates
+        record.summaryLatestGlucoseMmolL = presentation?.glucose.max { $0.timestamp < $1.timestamp }?.mmolL
+    }
+
+    /// Fills summaries once for cases stored before they existed or merged
+    /// from another device. Afterwards this finds nothing to do.
+    private func refreshListSummaryIfNeeded(_ record: CaseEntity) -> Bool {
+        guard let runID = record.activeComputationRunID,
+              record.summaryComputationRunID != runID else { return false }
+        var descriptor = FetchDescriptor<ComputationRunEntity>(predicate: #Predicate { $0.id == runID })
+        descriptor.fetchLimit = 1
+        guard let run = try? modelContext.fetch(descriptor).first else { return false }
+        setListSummary(of: record, runID: runID, encodedPayload: run.encodedPayload)
+        return true
+    }
+
+    private func backfillListSummaries() {
+        var changed = false
+        for record in cases {
+            if refreshListSummaryIfNeeded(record) { changed = true }
+        }
+        if changed { try? modelContext.save() }
     }
 
     private func mergeScreenshot(

@@ -124,7 +124,7 @@ final class ScreenshotFlowUITests: XCTestCase {
         app.buttons["Schließen"].tap()
         XCTAssertEqual(metric("Basal IOB", in: app).label, correctedLabel)
         XCTAssertEqual(metric("Bolus IOB", in: app).label, "Bolus IOB, 0.00, IE")
-        XCTAssertEqual(metric("Aktive KH", in: app).label, "Aktive KH, 0.00, g")
+        XCTAssertEqual(metric("Aktive KH", in: app).label, "Aktive KH, 0, g")
 
         // Removing the basal amount withholds basal and total IOB, simulations
         // and the decay charts until a further immutable revision restores it.
@@ -141,7 +141,7 @@ final class ScreenshotFlowUITests: XCTestCase {
             XCTAssertTrue(metric(title, in: app).label.contains("Nicht verfügbar"))
         }
         XCTAssertEqual(metric("Bolus IOB", in: app).label, "Bolus IOB, 0.00, IE")
-        XCTAssertEqual(metric("Aktive KH", in: app).label, "Aktive KH, 0.00, g")
+        XCTAssertEqual(metric("Aktive KH", in: app).label, "Aktive KH, 0, g")
         let simulationNeedsOverflow = !app.buttons["Simulation"].exists
         XCTAssertFalse(toolbarAction("Simulation", in: app).isEnabled)
         if simulationNeedsOverflow {

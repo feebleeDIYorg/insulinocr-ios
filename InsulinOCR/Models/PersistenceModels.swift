@@ -44,6 +44,14 @@ final class CaseEntity {
     var activeComputationRunID: UUID?
     var isDeletedTombstone: Bool
     var cloudRecordName: String?
+    /// List summary mirrored from the computation run named in
+    /// `summaryComputationRunID`, so the case list never decodes run payloads.
+    /// Each value is nil when that category was withheld. Valid only while the
+    /// run is still `activeComputationRunID`; see `CaseEntity.listSummary`.
+    var summaryComputationRunID: UUID? = nil
+    var summaryTotalIOB: Double? = nil
+    var summaryActiveCarbohydrates: Double? = nil
+    var summaryLatestGlucoseMmolL: Double? = nil
 
     init(
         id: UUID = UUID(),
