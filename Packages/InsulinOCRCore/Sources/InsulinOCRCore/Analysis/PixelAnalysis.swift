@@ -1046,6 +1046,7 @@ enum OCRBasalPathExtractor {
         let retainedIndices = Set(retained.flatMap(\.pixelIndices))
         var pathY = [Double?](repeating: nil, count: crop.width)
         var verticalStroke = [Bool](repeating: false, count: crop.width)
+        var strokeSpan = [Int](repeating: 0, count: crop.width)
         for x in 0..<crop.width {
             var ys: [Int] = []
             for y in 0..<crop.height where retainedIndices.contains(y * crop.width + x) {
@@ -1063,6 +1064,13 @@ enum OCRBasalPathExtractor {
                     previous = y
                 }
                 verticalStroke[x] = longest > max(6, image.height / 100)
+                // Vertical extent of the stroke ending at the lower contour.
+                // Horizontal chart lines (the target range) cross a step
+                // stroke and cut it by a few pixels; such breaks are spanned.
+                let maximumBreak = max(2, image.height / 300)
+                var top = ys.count - 1
+                while top > 0 && ys[top] - ys[top - 1] <= maximumBreak + 1 { top -= 1 }
+                strokeSpan[x] = ys[ys.count - 1] - ys[top] + 1
             }
         }
         let detectedColumns = pathY.reduce(0) { $0 + ($1 == nil ? 0 : 1) }
@@ -1074,7 +1082,7 @@ enum OCRBasalPathExtractor {
             return OCRPixelRect(x: absolute.x - crop.x, y: absolute.y - crop.y,
                 width: absolute.width, height: absolute.height)
         }
-        let bridged = bridgeOccludedGaps(in: &pathY, verticalStroke: verticalStroke,
+        let bridged = bridgeOccludedGaps(in: &pathY, strokeSpan: strokeSpan,
             occluders: occluders, maximumColumns: crop.width * 3 / 100)
         // The frame border and its antialiasing can hide the first columns of
         // a path that starts at the left edge. Up to one stroke width there is
@@ -1173,16 +1181,19 @@ enum OCRBasalPathExtractor {
     ///
     /// - the path has the same level on both sides (within 2.5 px), or
     /// - a vertical step stroke is visible right beside the gap, so the hidden
-    ///   columns continue the plateau on the other side up to that stroke.
+    ///   columns continue the plateau on the other side up to that stroke. A
+    ///   column is that stroke when the blue run ending at its lower contour
+    ///   spans most of the level difference; a horizontal stroke's thickness
+    ///   never does.
     ///
     /// Every hidden column must lie under a marker at the hidden level, at most
     /// two markers may hide one gap, and in all no more than `maximumColumns`
     /// may be bridged; otherwise nothing is bridged. A level change hidden
     /// under a marker stays a gap. Pixel coordinates are crop-relative.
     static func bridgeOccludedGaps(
-        in path: inout [Double?], verticalStroke: [Bool], occluders: [OCRPixelRect], maximumColumns: Int
+        in path: inout [Double?], strokeSpan: [Int], occluders: [OCRPixelRect], maximumColumns: Int
     ) -> Set<Int> {
-        guard path.count == verticalStroke.count, path.count >= 3, !occluders.isEmpty else { return [] }
+        guard path.count == strokeSpan.count, path.count >= 3, !occluders.isEmpty else { return [] }
         // Antialiased marker edges are no longer stroke blue either.
         let tolerance = 2
         func hides(_ rect: OCRPixelRect, column: Int, level: Double) -> Bool {
@@ -1199,13 +1210,15 @@ enum OCRBasalPathExtractor {
             guard end < path.count, let left = path[start - 1], let right = path[end] else { continue }
             let levels: [Double]
             let value: Double
-            if abs(left - right) <= 2.5 {
+            let difference = abs(left - right)
+            func isStep(_ column: Int) -> Bool { Double(strokeSpan[column]) >= difference * 0.8 }
+            if difference <= 2.5 {
                 levels = [left, right]
                 value = left
-            } else if verticalStroke[end] && !verticalStroke[start - 1] {
+            } else if isStep(end) && !isStep(start - 1) {
                 levels = [left]
                 value = left
-            } else if verticalStroke[start - 1] && !verticalStroke[end] {
+            } else if isStep(start - 1) && !isStep(end) {
                 levels = [right]
                 value = right
             } else {

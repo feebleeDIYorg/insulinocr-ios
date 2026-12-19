@@ -219,7 +219,9 @@ extracted first and its marker boxes go to the basal extractor, which bridges a
 gap only when every hidden column lies under at most two markers at the hidden
 level and the visible path fixes the value: the same level on both sides
 (within 2.5 px), or a visible step stroke right beside the gap, whose plateau
-then continues up to that stroke. A level change hidden under a marker stays a
+then continues up to that stroke. A column is such a stroke when its blue run,
+spanning breaks of a few pixels where target-range lines cross it, covers most
+of the level difference. A level change hidden under a marker stays a
 gap, and nothing is bridged when more than 3 % of the columns would be. The
 first columns up to one stroke width at the left border are frame, not missing
 history. Bridged intervals carry a provenance note, and the number of bridged

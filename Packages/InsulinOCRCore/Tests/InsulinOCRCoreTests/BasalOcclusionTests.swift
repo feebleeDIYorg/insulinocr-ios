@@ -67,6 +67,8 @@ final class BasalOcclusionTests: XCTestCase {
         canvas.stroke(x: 0..<200, ordinate: 60)
         canvas.fill(x: 200..<205, y: 52...120, (10, 80, 220))
         canvas.stroke(x: 200..<width, ordinate: 120)
+        // A target-range line crosses the descent and cuts it by two pixels.
+        canvas.fill(x: 0..<width, y: 90...91, (150, 150, 150))
         // The marker hides the end of the upper plateau; the descent stays visible.
         let dot = (x: 186..<200, y: 48...68)
         canvas.marker(x: dot.x, y: dot.y)
@@ -119,10 +121,10 @@ final class BasalOcclusionTests: XCTestCase {
         var path: [Double?] = [10, nil, nil, nil, nil, 10, nil, nil, 10]
         let wide = OCRPixelRect(x: 0, y: 0, width: 9, height: 20)
         XCTAssertTrue(OCRBasalPathExtractor.bridgeOccludedGaps(in: &path,
-            verticalStroke: Array(repeating: false, count: 9), occluders: [wide], maximumColumns: 5).isEmpty)
+            strokeSpan: Array(repeating: 1, count: 9), occluders: [wide], maximumColumns: 5).isEmpty)
         XCTAssertEqual(path.compactMap { $0 }.count, 3)
         let bridged = OCRBasalPathExtractor.bridgeOccludedGaps(in: &path,
-            verticalStroke: Array(repeating: false, count: 9), occluders: [wide], maximumColumns: 6)
+            strokeSpan: Array(repeating: 1, count: 9), occluders: [wide], maximumColumns: 6)
         XCTAssertEqual(bridged, Set([1, 2, 3, 4, 6, 7]))
         XCTAssertEqual(path, Array(repeating: Double?(10), count: 9))
     }
