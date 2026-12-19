@@ -4,7 +4,8 @@ import XCTest
 /// Glucose markers drawn over the basal stroke: a hidden stretch is bridged
 /// only where the visible path fixes its value.
 final class BasalOcclusionTests: XCTestCase {
-    private let width = 400, height = 200
+    // Wide enough that the 3 % cap (30 columns) admits the test gaps.
+    private let width = 1_000, height = 200
     // 0.6 of the height is 4 U/h, 0.3 is 7 U/h.
     private let rate = OCRAxisCalibration(kind: .basalRate, source: .numericAxisAnchors,
         slope: -10, intercept: 10, maximumResidual: 0, anchors: [])
@@ -49,7 +50,7 @@ final class BasalOcclusionTests: XCTestCase {
         canvas.marker(x: dot.x, y: dot.y)
 
         let unaware = extract(canvas, occluders: [])
-        XCTAssertEqual(unaware.pathCoverage, 0.95, accuracy: 1e-9)
+        XCTAssertEqual(unaware.pathCoverage, 0.98, accuracy: 1e-9)
         XCTAssertEqual(unaware.steps.count, 2)
 
         let result = extract(canvas, occluders: [rect(x: dot.x, y: dot.y)])
@@ -102,12 +103,12 @@ final class BasalOcclusionTests: XCTestCase {
         // The marker sits elsewhere on the path: the gap is missing, not hidden.
         let result = extract(canvas, occluders: [rect(x: 300..<320, y: 105...127)])
         XCTAssertEqual(result.occludedColumnCount, 0)
-        XCTAssertEqual(result.pathCoverage, 0.95, accuracy: 1e-9)
+        XCTAssertEqual(result.pathCoverage, 0.98, accuracy: 1e-9)
     }
 
     func testOnlyAStrokeWidthAtTheLeftBorderIsIgnored() {
         // max(2, height / 120) = 2 columns of border are not missing history.
-        for (start, expected) in [(2, 1.0), (5, 395.0 / 400.0)] {
+        for (start, expected) in [(2, 1.0), (5, 995.0 / 1_000.0)] {
             var canvas = Canvas(width: width, height: height)
             canvas.stroke(x: start..<width, ordinate: 120)
             XCTAssertEqual(extract(canvas, occluders: []).pathCoverage, expected, accuracy: 1e-9)
