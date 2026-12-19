@@ -207,6 +207,26 @@ checked on the decoded file pixels of that one screenshot, not on the
 device's sRGB buffer or a corpus; the Vision-dependent parts were not run
 outside the iOS build.
 
+Native analysis 1.20.0 counts basal hidden under glucose markers as occluded,
+not missing. CamAPS draws glucose markers over the basal stroke; where the rate
+runs at the height of the glucose trace, one or two markers hide it completely
+for about two CGM minutes each. A private reference screenshot (28 Nov 2026,
+Ease-off period) reached 97.4 % basal coverage for that reason alone: two pairs
+of filled markers over a 1.5 U/h plateau and an open circle over the end of a
+3.0 U/h peak, which happened to lie on the edge of the yellow period. The
+yellow tint itself does not affect basal colour classification. Glucose is now
+extracted first and its marker boxes go to the basal extractor, which bridges a
+gap only when every hidden column lies under at most two markers at the hidden
+level and the visible path fixes the value: the same level on both sides
+(within 2.5 px), or a visible step stroke right beside the gap, whose plateau
+then continues up to that stroke. A level change hidden under a marker stays a
+gap, and nothing is bridged when more than 3 % of the columns would be. The
+first columns up to one stroke width at the left border are frame, not missing
+history. Bridged intervals carry a provenance note, and the number of bridged
+columns is reported as `occludedBasalColumns` (`BasalOcclusionTests`). A brief
+rate change wholly hidden under one marker cannot be seen; over about two
+minutes even a 3 U/h difference amounts to roughly 0.1 U.
+
 Known landscape layouts from 1 to 48 hours are supported. Unknown layouts are
 rejected as `unsupportedLayout`. A fully visible event stem with an uncertain
 amount becomes `amountUnknown` and blocks the relevant IOB or COB component.

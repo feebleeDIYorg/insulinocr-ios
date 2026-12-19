@@ -13,7 +13,7 @@ public struct NativeAnalysisConfiguration: Sendable, Equatable {
     public let maximumTimeResidualMinutes: Double
 
     public init(
-        algorithmVersion: String = "native-1.19.0",
+        algorithmVersion: String = "native-1.20.0",
         minimumBasalCoverage: Double = 0.99,
         maximumTimeResidualMinutes: Double = 1
     ) {
@@ -241,14 +241,6 @@ public actor NativeAnalysisEngine: AnalysisEngine {
             width: layout.dataRightEdgeX - frame.minX, height: frame.height
         )
 
-        let basal = OCRBasalPathExtractor.extract(
-            image: pixelImage,
-            plotFrame: dataFrame,
-            excludedRects: excludedStemRects,
-            timeline: timeline,
-            rateCalibration: basalCalibration,
-            captureMarkerEndDate: clockFailureReason == nil && layout.captureMarkerBounds != nil ? capturedAt : nil
-        )
         let glucose = OCRGlucoseExtractor.extract(
             image: pixelImage,
             plotFrame: dataFrame,
@@ -256,6 +248,17 @@ public actor NativeAnalysisEngine: AnalysisEngine {
             timeline: timeline,
             glucoseCalibration: glucoseCalibration,
             visibleMinutes: visibleHours * 60
+        )
+        // Glucose markers are drawn over the basal stroke; the basal extractor
+        // bridges a hidden stretch only where the visible path fixes its value.
+        let basal = OCRBasalPathExtractor.extract(
+            image: pixelImage,
+            plotFrame: dataFrame,
+            excludedRects: excludedStemRects,
+            timeline: timeline,
+            rateCalibration: basalCalibration,
+            captureMarkerEndDate: clockFailureReason == nil && layout.captureMarkerBounds != nil ? capturedAt : nil,
+            occludingRects: glucose.samples.map(\.boundingBox)
         )
 
         var therapyEvents: [OCRTherapyEvent] = []
@@ -500,6 +503,7 @@ public actor NativeAnalysisEngine: AnalysisEngine {
                         / max(1, visibleHours * 12),
                     "visibleHours": visibleHours,
                     "dataRightEdgeX": layout.dataRightEdgeX,
+                    "occludedBasalColumns": Double(basal.occludedColumnCount),
                 ]
             )
         )

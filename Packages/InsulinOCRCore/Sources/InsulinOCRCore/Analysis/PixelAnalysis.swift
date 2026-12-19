@@ -1008,6 +1008,8 @@ struct OCRBasalExtraction: Sendable {
     let pathCoverage: Double
     let removedComponentCount: Int
     let retainedComponentCount: Int
+    /// Columns hidden under glucose markers and bridged at the visible level.
+    var occludedColumnCount: Int = 0
 }
 
 enum OCRBasalPathExtractor {
@@ -1017,7 +1019,8 @@ enum OCRBasalPathExtractor {
         excludedRects: [OCRNormalizedRect],
         timeline: OCRTimelineMapper,
         rateCalibration: OCRAxisCalibration?,
-        captureMarkerEndDate: Date? = nil
+        captureMarkerEndDate: Date? = nil,
+        occludingRects: [OCRNormalizedRect] = []
     ) -> OCRBasalExtraction {
         let crop = image.pixelRect(for: plotFrame)
         var mask = OCRBinaryMask(width: crop.width, height: crop.height)
@@ -1063,7 +1066,22 @@ enum OCRBasalPathExtractor {
             }
         }
         let detectedColumns = pathY.reduce(0) { $0 + ($1 == nil ? 0 : 1) }
-        let coverage = Double(detectedColumns) / Double(max(1, crop.width))
+        // Glucose markers are drawn over the basal stroke. A column hidden
+        // under one is occluded, not missing, when the path around it fixes
+        // the value; see `bridgeOccludedGaps`.
+        let occluders = occludingRects.map { rect -> OCRPixelRect in
+            let absolute = image.pixelRect(for: rect)
+            return OCRPixelRect(x: absolute.x - crop.x, y: absolute.y - crop.y,
+                width: absolute.width, height: absolute.height)
+        }
+        let bridged = bridgeOccludedGaps(in: &pathY, verticalStroke: verticalStroke,
+            occluders: occluders, maximumColumns: crop.width * 3 / 100)
+        // The frame border and its antialiasing can hide the first columns of
+        // a path that starts at the left edge. Up to one stroke width there is
+        // border, not missing history; a longer lead-in still counts.
+        let leadingMissing = pathY.firstIndex(where: { $0 != nil }) ?? crop.width
+        let ignoredLeading = leadingMissing <= max(2, image.height / 120) ? leadingMissing : 0
+        let coverage = Double(detectedColumns + bridged.count) / Double(max(1, crop.width - ignoredLeading))
         reconstructShortGaps(in: &pathY, maximumGap: max(2, crop.width / 500))
         let pixelsPerFiveMinutes = 5 * Double(image.width) / timeline.calibration.slope
         if pixelsPerFiveMinutes.isFinite && pixelsPerFiveMinutes >= 6 {
@@ -1116,6 +1134,15 @@ enum OCRBasalPathExtractor {
                 guard (-1e-9...20).contains(value) else { return nil }
                 return value <= ratePerPixel * (1 + 1e-6) ? 0 : value
             }
+            var notes: [String] = []
+            if rate == nil {
+                notes.append("Basal geometry found, but rate-axis calibration is unavailable.")
+            } else if reachesCaptureMarker {
+                notes.append("Observed basal path touches capture marker; its endpoint is capture time. Marker stroke and future panel are excluded.")
+            }
+            if (run.start..<run.end).contains(where: bridged.contains) {
+                notes.append("Part of this interval lies under a glucose marker and is bridged at the visible level of the path.")
+            }
             return OCRBasalStep(
                 startDate: startDate,
                 endDate: endDate,
@@ -1124,8 +1151,7 @@ enum OCRBasalPathExtractor {
                 confidence: min(1, 0.55 + coverage * 0.45),
                 provenance: OCRProvenance(
                     kind: .calibratedPixelGeometry,
-                    note: rate == nil ? "Basal geometry found, but rate-axis calibration is unavailable." :
-                        (reachesCaptureMarker ? "Observed basal path touches capture marker; its endpoint is capture time. Marker stroke and future panel are excluded." : nil)
+                    note: notes.isEmpty ? nil : notes.joined(separator: " ")
                 )
             )
         }
@@ -1134,8 +1160,79 @@ enum OCRBasalPathExtractor {
             steps: steps,
             pathCoverage: coverage,
             removedComponentCount: components.count - retained.count,
-            retainedComponentCount: retained.count
+            retainedComponentCount: retained.count,
+            occludedColumnCount: bridged.count
         )
+    }
+
+    /// Bridges gaps in the lower contour that lie wholly under glucose markers.
+    ///
+    /// CamAPS draws glucose markers over the basal stroke; one or two adjacent
+    /// markers can hide it completely for about two CGM minutes each. Such a
+    /// gap is bridged only where the visible path fixes the hidden value:
+    ///
+    /// - the path has the same level on both sides (within 2.5 px), or
+    /// - a vertical step stroke is visible right beside the gap, so the hidden
+    ///   columns continue the plateau on the other side up to that stroke.
+    ///
+    /// Every hidden column must lie under a marker at the hidden level, at most
+    /// two markers may hide one gap, and in all no more than `maximumColumns`
+    /// may be bridged; otherwise nothing is bridged. A level change hidden
+    /// under a marker stays a gap. Pixel coordinates are crop-relative.
+    static func bridgeOccludedGaps(
+        in path: inout [Double?], verticalStroke: [Bool], occluders: [OCRPixelRect], maximumColumns: Int
+    ) -> Set<Int> {
+        guard path.count == verticalStroke.count, path.count >= 3, !occluders.isEmpty else { return [] }
+        // Antialiased marker edges are no longer stroke blue either.
+        let tolerance = 2
+        func hides(_ rect: OCRPixelRect, column: Int, level: Double) -> Bool {
+            (rect.x - tolerance..<rect.maxX + tolerance).contains(column)
+                && Double(rect.y - tolerance) <= level && level <= Double(rect.maxY - 1 + tolerance)
+        }
+        var fills: [(range: Range<Int>, value: Double)] = []
+        var index = 1
+        while index < path.count - 1 {
+            guard path[index] == nil else { index += 1; continue }
+            let start = index
+            while index < path.count, path[index] == nil { index += 1 }
+            let end = index
+            guard end < path.count, let left = path[start - 1], let right = path[end] else { continue }
+            let levels: [Double]
+            let value: Double
+            if abs(left - right) <= 2.5 {
+                levels = [left, right]
+                value = left
+            } else if verticalStroke[end] && !verticalStroke[start - 1] {
+                levels = [left]
+                value = left
+            } else if verticalStroke[start - 1] && !verticalStroke[end] {
+                levels = [right]
+                value = right
+            } else {
+                continue
+            }
+            var covering = Set<Int>()
+            var hidden = true
+            for column in start..<end {
+                let markers = occluders.indices.filter { marker in
+                    levels.allSatisfy { hides(occluders[marker], column: column, level: $0) }
+                }
+                guard !markers.isEmpty else { hidden = false; break }
+                covering.formUnion(markers)
+            }
+            guard hidden, covering.count <= 2 else { continue }
+            fills.append((start..<end, value))
+        }
+        let total = fills.reduce(0) { $0 + $1.range.count }
+        guard total > 0, total <= maximumColumns else { return [] }
+        var bridged = Set<Int>()
+        for fill in fills {
+            for column in fill.range {
+                path[column] = fill.value
+                bridged.insert(column)
+            }
+        }
+        return bridged
     }
 
     static func reconstructShortGaps(in path: inout [Double?], maximumGap: Int) {
