@@ -81,3 +81,54 @@ extension OCRLayoutDetector {
         return (checked, corrected)
     }
 }
+
+/// CamAPS marks the glucose axis with a short tick for every 1 mmol/L and a
+/// longer one at each label, on every scale (labels 3, 6, … or 5, 10, …).
+/// The tick pitch therefore checks the label calibration independently of
+/// OCR: a two-label axis with one misread label still fits a perfect line,
+/// but no longer one tick per 1 mmol/L.
+extension OCRLayoutDetector {
+    /// Median vertical distance in pixels between ticks outside the right
+    /// plot border, or nil when fewer than four ticks are found.
+    static func glucoseTickPitch(image: OCRPixelImage, frame: OCRNormalizedRect) -> Double? {
+        let bounds = image.pixelRect(for: frame)
+        // Short ticks reach about 0.003 of the width past the border; the
+        // labels start much further out.
+        let first = bounds.maxX + 1
+        let last = min(image.width - 1, bounds.maxX + max(4, image.width * 2 / 1_000))
+        guard last >= first else { return nil }
+        let span = last - first + 1
+        var rows: [Int] = []
+        for y in max(0, bounds.y - 4)..<min(image.height, bounds.maxY + 4) {
+            var grey = 0
+            for x in first...last {
+                let c = image[x, y]
+                if (100...200).contains(Int(c.red)), abs(Int(c.red) - Int(c.green)) <= 8,
+                   abs(Int(c.red) - Int(c.blue)) <= 8 { grey += 1 }
+            }
+            if grey * 5 >= span * 4 { rows.append(y) }
+        }
+        var centres: [Double] = []
+        var group: [Int] = []
+        for row in rows {
+            if let previous = group.last, row - previous > 1 {
+                centres.append(Double(group.reduce(0, +)) / Double(group.count)); group = []
+            }
+            group.append(row)
+        }
+        if !group.isEmpty { centres.append(Double(group.reduce(0, +)) / Double(group.count)) }
+        guard centres.count >= 4 else { return nil }
+        let spacings = zip(centres.dropFirst(), centres).map { $0 - $1 }.sorted()
+        return spacings[spacings.count / 2]
+    }
+
+    /// Whether the calibration gives about 1 mmol/L per tick (within 15 %).
+    /// Without a measurable tick pitch there is no evidence either way.
+    static func glucoseCalibrationMatchesTicks(
+        _ calibration: OCRAxisCalibration, tickPitch: Double?, imageHeight: Int
+    ) -> Bool {
+        guard let tickPitch else { return true }
+        let perTick = abs(calibration.slope) * tickPitch / Double(imageHeight)
+        return abs(perTick - 1) <= 0.15
+    }
+}

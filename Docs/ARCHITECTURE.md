@@ -242,6 +242,19 @@ counted as `correctedAxisLabels`. Readings of one label from several OCR
 passes that disagree on its value now leave that label out instead of letting
 the first decide (`AxisLabelGlyphTests`).
 
+Native analysis 1.22.0 checks the glucose label calibration against the axis
+ticks. CamAPS draws a short tick for every 1 mmol/L and a longer one at each
+label, on every scale seen so far (labels 3, 6, … and 5, 10, …). The median
+spacing of the ticks just outside the right plot border gives pixels per
+1 mmol/L independently of OCR; a calibration that implies more than 15 % away
+from 1 mmol/L per tick is discarded, and glucose keeps its geometry without
+numeric values, as for any uncalibrated axis. On the two private reference
+screenshots the correct calibrations give 1.00 and 1.01 mmol/L per tick; the
+label 6 misread as 9 gives 2.01. With fewer than four ticks there is no
+evidence either way and the labels decide alone. The pitch and the outcome are
+reported as `glucoseTickPitch` and `glucoseTicksContradictLabels`
+(`GlucoseTickTests`). The analysis reads mmol/L axes only.
+
 Known landscape layouts from 1 to 48 hours are supported. Unknown layouts are
 rejected as `unsupportedLayout`. A fully visible event stem with an uncertain
 amount becomes `amountUnknown` and blocks the relevant IOB or COB component.

@@ -13,7 +13,7 @@ public struct NativeAnalysisConfiguration: Sendable, Equatable {
     public let maximumTimeResidualMinutes: Double
 
     public init(
-        algorithmVersion: String = "native-1.21.0",
+        algorithmVersion: String = "native-1.22.0",
         minimumBasalCoverage: Double = 0.99,
         maximumTimeResidualMinutes: Double = 1
     ) {
@@ -212,11 +212,18 @@ public actor NativeAnalysisEngine: AnalysisEngine {
         )
         let glucoseAnchors = glucoseLabels.anchors
         let basalAnchors = basalLabels.anchors
-        let glucoseCalibration = NumericAxisCalibrator.calibrate(
+        let labelledGlucoseCalibration = NumericAxisCalibrator.calibrate(
             kind: .glucose,
             anchors: OCRLayoutDetector.alignNumericAnchors(glucoseAnchors, image: pixelImage, frame: frame, kind: .glucose),
             allowedResidual: 0.25
         )
+        // One tick per 1 mmol/L checks the labels independently of OCR.
+        let glucoseTickPitch = OCRLayoutDetector.glucoseTickPitch(image: pixelImage, frame: frame)
+        let glucoseTicksContradict = labelledGlucoseCalibration.map {
+            !OCRLayoutDetector.glucoseCalibrationMatchesTicks($0, tickPitch: glucoseTickPitch,
+                imageHeight: pixelImage.height)
+        } ?? false
+        let glucoseCalibration = glucoseTicksContradict ? nil : labelledGlucoseCalibration
         let basalCalibration = NumericAxisCalibrator.calibrate(
             kind: .basalRate,
             anchors: OCRLayoutDetector.alignNumericAnchors(basalAnchors, image: pixelImage, frame: frame, kind: .basalRate),
@@ -444,7 +451,9 @@ public actor NativeAnalysisEngine: AnalysisEngine {
             warnings.append(
                 OCRAnalysisWarning(
                     code: .glucoseAxisUncalibrated,
-                    message: "Glucose geometry is retained without numeric values because the axis is uncertain."
+                    message: glucoseTicksContradict
+                        ? "Glucose geometry is retained without numeric values because the axis labels contradict its 1 mmol/L ticks."
+                        : "Glucose geometry is retained without numeric values because the axis is uncertain."
                 )
             )
         }
@@ -515,6 +524,8 @@ public actor NativeAnalysisEngine: AnalysisEngine {
                     "dataRightEdgeX": layout.dataRightEdgeX,
                     "occludedBasalColumns": Double(basal.occludedColumnCount),
                     "correctedAxisLabels": Double(glucoseLabels.corrected + basalLabels.corrected),
+                    "glucoseTickPitch": glucoseTickPitch ?? 0,
+                    "glucoseTicksContradictLabels": glucoseTicksContradict ? 1 : 0,
                 ]
             )
         )
