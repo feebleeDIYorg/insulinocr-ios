@@ -396,9 +396,19 @@ enum NumericAxisCalibrator {
         allowedResidual: Double
     ) -> OCRAxisCalibration? {
         guard kind != .time else { return nil }
-        let unique = anchors.reduce(into: [OCRNumericAnchor]()) { result, anchor in
-            guard result.last.map({ abs($0.coordinate - anchor.coordinate) < 0.002 }) != true else { return }
-            result.append(anchor)
+        // Several OCR passes can read the same label. Readings at one place
+        // that disagree on its value leave that label out rather than
+        // letting whichever came first decide.
+        var groups: [[OCRNumericAnchor]] = []
+        for anchor in anchors.sorted(by: { $0.coordinate < $1.coordinate }) {
+            if let last = groups.last?.first, abs(last.coordinate - anchor.coordinate) < 0.002 {
+                groups[groups.count - 1].append(anchor)
+            } else {
+                groups.append([anchor])
+            }
+        }
+        let unique = groups.compactMap { group -> OCRNumericAnchor? in
+            Set(group.map(\.value)).count == 1 ? group.first : nil
         }
         guard unique.count >= 2,
               let fit = try? linearRegression(

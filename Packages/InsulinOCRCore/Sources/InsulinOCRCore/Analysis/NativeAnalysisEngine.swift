@@ -13,7 +13,7 @@ public struct NativeAnalysisConfiguration: Sendable, Equatable {
     public let maximumTimeResidualMinutes: Double
 
     public init(
-        algorithmVersion: String = "native-1.20.0",
+        algorithmVersion: String = "native-1.21.0",
         minimumBasalCoverage: Double = 0.99,
         maximumTimeResidualMinutes: Double = 1
     ) {
@@ -190,18 +190,28 @@ public actor NativeAnalysisEngine: AnalysisEngine {
         )
 
         let leftAxisRange = 0...frame.minX
-        let glucoseAnchors = OCRObservationInterpreter.numericAnchors(
-            from: rawObservations,
-            xRange: frame.maxX...1,
-            yRange: frame.minY...frame.maxY,
-            acceptedValues: 1...40
+        // Vision can read a lone "6" as "9"; each such label is checked
+        // against its glyph before it calibrates an axis.
+        let glucoseLabels = OCRLayoutDetector.verifiedSixNineAnchors(
+            OCRObservationInterpreter.numericAnchors(
+                from: rawObservations,
+                xRange: frame.maxX...1,
+                yRange: frame.minY...frame.maxY,
+                acceptedValues: 1...40
+            ),
+            observations: rawObservations, image: pixelImage
         )
-        let basalAnchors = OCRObservationInterpreter.numericAnchors(
-            from: rawObservations,
-            xRange: leftAxisRange,
-            yRange: frame.minY...frame.maxY,
-            acceptedValues: 0...20
+        let basalLabels = OCRLayoutDetector.verifiedSixNineAnchors(
+            OCRObservationInterpreter.numericAnchors(
+                from: rawObservations,
+                xRange: leftAxisRange,
+                yRange: frame.minY...frame.maxY,
+                acceptedValues: 0...20
+            ),
+            observations: rawObservations, image: pixelImage
         )
+        let glucoseAnchors = glucoseLabels.anchors
+        let basalAnchors = basalLabels.anchors
         let glucoseCalibration = NumericAxisCalibrator.calibrate(
             kind: .glucose,
             anchors: OCRLayoutDetector.alignNumericAnchors(glucoseAnchors, image: pixelImage, frame: frame, kind: .glucose),
@@ -504,6 +514,7 @@ public actor NativeAnalysisEngine: AnalysisEngine {
                     "visibleHours": visibleHours,
                     "dataRightEdgeX": layout.dataRightEdgeX,
                     "occludedBasalColumns": Double(basal.occludedColumnCount),
+                    "correctedAxisLabels": Double(glucoseLabels.corrected + basalLabels.corrected),
                 ]
             )
         )

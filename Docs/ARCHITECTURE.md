@@ -229,6 +229,19 @@ columns is reported as `occludedBasalColumns` (`BasalOcclusionTests`). A brief
 rate change wholly hidden under one marker cannot be seen; over about two
 minutes even a 3 U/h difference amounts to roughly 0.1 U.
 
+Native analysis 1.21.0 checks single-digit axis labels read as "6" or "9"
+against their glyph. On a private screenshot (20 Dec 2026) Vision read the
+glucose label 6 as 9 with confidence 0.5, and the full-image pass missed the
+label. With only the labels 3 and 6 on the axis, two anchors always fit a
+perfect line, so the misreading passed calibration and every glucose value
+lay twice as far from 3 mmol/L as shown. The closed loop of a 6 lies in the
+lower half of the glyph, that of a 9 in the upper half: a contradicted reading
+takes the glyph's value, and a label whose glyph shows neither is dropped, so
+the axis stays uncalibrated rather than fitted to a guess. Corrections are
+counted as `correctedAxisLabels`. Readings of one label from several OCR
+passes that disagree on its value now leave that label out instead of letting
+the first decide (`AxisLabelGlyphTests`).
+
 Known landscape layouts from 1 to 48 hours are supported. Unknown layouts are
 rejected as `unsupportedLayout`. A fully visible event stem with an uncertain
 amount becomes `amountUnknown` and blocks the relevant IOB or COB component.
